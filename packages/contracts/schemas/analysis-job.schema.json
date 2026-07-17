@@ -41,13 +41,30 @@
       },
       "additionalProperties": false
     },
+    "captureQualityReport": {
+      "type": "object",
+      "required": ["analyzer_version", "analyzed_at", "sample_count", "mean_brightness", "dark_frame_ratio", "blown_frame_ratio", "detail_score", "rating", "warnings"],
+      "properties": {
+        "analyzer_version": { "const": "phone-frame-v1" },
+        "analyzed_at": { "type": "string", "format": "date-time" },
+        "sample_count": { "type": "integer", "minimum": 1 },
+        "mean_brightness": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dark_frame_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "blown_frame_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "detail_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "rating": { "enum": ["good", "check", "poor"] },
+        "warnings": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "additionalProperties": false
+    },
     "attemptInput": {
       "type": "object",
       "required": ["attempt", "asset_id", "capture"],
       "properties": {
         "attempt": { "$ref": "#/$defs/attemptKind" },
         "asset_id": { "type": "string", "minLength": 1 },
-        "capture": { "$ref": "#/$defs/captureMetadata" }
+        "capture": { "$ref": "#/$defs/captureMetadata" },
+        "client_quality": { "$ref": "#/$defs/captureQualityReport" }
       },
       "additionalProperties": false
     },
@@ -82,6 +99,16 @@
         "chunk_size_bytes": { "type": "integer", "minimum": 1 },
         "expires_at": { "type": "string", "format": "date-time" },
         "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "uploadReceipt": {
+      "type": "object",
+      "required": ["asset_id", "size_bytes"],
+      "properties": {
+        "asset_id": { "type": "string", "minLength": 1 },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "etag": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     }
@@ -128,6 +155,34 @@
           "additionalProperties": false
         },
         "status_url": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "CompleteAnalysisUploadsRequest",
+      "type": "object",
+      "required": ["contract_version", "client_request_id", "asset_ids", "upload_receipts"],
+      "properties": {
+        "contract_version": { "const": "0.1.0" },
+        "client_request_id": { "type": "string", "minLength": 1 },
+        "asset_ids": {
+          "type": "object",
+          "required": ["failed", "reference"],
+          "properties": {
+            "failed": { "type": "string", "minLength": 1 },
+            "reference": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "upload_receipts": {
+          "type": "object",
+          "required": ["failed", "reference"],
+          "properties": {
+            "failed": { "$ref": "#/$defs/uploadReceipt" },
+            "reference": { "$ref": "#/$defs/uploadReceipt" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },

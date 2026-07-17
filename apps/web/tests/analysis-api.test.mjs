@@ -73,6 +73,31 @@ test("keeps clips on-device when the analysis worker is not configured", async (
   assert.match(body.error.message, /not left this device/i);
 });
 
+test("rejects mismatched upload receipts before contacting the pipeline", async () => {
+  const app = await worker();
+  const response = await app.fetch(
+    new Request("http://localhost/api/analysis/jobs/job_123/uploads-complete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contract_version: "0.1.0",
+        client_request_id: "phone-request-1",
+        asset_ids: { failed: "asset-failed", reference: "asset-reference" },
+        upload_receipts: {
+          failed: { asset_id: "wrong-asset", size_bytes: 1000 },
+          reference: { asset_id: "asset-reference", size_bytes: 2000 },
+        },
+      }),
+    }),
+    runtime(),
+    context,
+  );
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.equal(body.error.code, "invalid_request");
+  assert(body.error.details.some((detail) => detail.includes("must match")));
+});
+
 test("requires a server-side OpenAI key for grounded review generation", async () => {
   const app = await worker();
   const evidence = JSON.parse(

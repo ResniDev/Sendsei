@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
+import type { CaptureQualityReport } from "@sendsei/contracts";
+import { analyzeVideoQuality } from "@/lib/capture/quality-analyzer";
 import { createAnalysisJob, type ClipUploadMetadata } from "./analysis-client";
+import { CameraSetupCheck } from "./camera-setup-check";
 import styles from "./analyze.module.css";
 
 type Slot = "failed" | "reference";
@@ -16,6 +19,7 @@ type Clip = {
   previewUrl: string;
   errors: string[];
   warnings: string[];
+  quality: CaptureQualityReport | null;
   saved: boolean;
 };
 
@@ -125,7 +129,17 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
   if (width === null || height === null) errors.push("We could not read this clip's resolution. Export it as MP4 or MOV, then choose it again.");
   if (width && height && Math.max(width, height) < 720) warnings.push("Low resolution may hide hands or feet. A 720p or better clip works best.");
 
-  return { file, source, duration, width, height, previewUrl, errors, warnings };
+  let quality: CaptureQualityReport | null = null;
+  if (errors.length === 0) {
+    try {
+      quality = await analyzeVideoQuality(previewUrl);
+      warnings.push(...quality.warnings);
+    } catch {
+      warnings.push("This phone could not sample the clip locally. The server will run the full quality check after upload.");
+    }
+  }
+
+  return { file, source, duration, width, height, previewUrl, errors, warnings, quality };
 }
 
 function fileFingerprint(file: File) {
@@ -191,6 +205,13 @@ function ClipCard({
           </div>
           {clip.errors.length > 0 && <ul className={styles.errorList} role="alert">{clip.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
           {clip.warnings.length > 0 && <ul className={styles.warningList}>{clip.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+          {clip.quality && (
+            <div className={styles.qualitySummary} data-rating={clip.quality.rating}>
+              <span><b>{Math.round(clip.quality.mean_brightness * 100)}%</b> light</span>
+              <span><b>{Math.round(clip.quality.detail_score * 100)}%</b> detail</span>
+              <span><b>{clip.quality.sample_count}</b> sampled frames</span>
+            </div>
+          )}
           <p className={styles.saveState}>{clip.saved ? "File details saved locally; the video stays only in this open page" : "The video stays only while this page remains open"}</p>
         </div>
       ) : (
@@ -219,8 +240,9 @@ export function AnalyzeCapture() {
   const [busySlot, setBusySlot] = useState<Slot | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [analysisStage, setAnalysisStage] = useState<"idle" | "creating" | "uploading" | "finalizing" | "error">("idle");
+  const [uploadPercent, setUploadPercent] = useState(0);
   const [analysisError, setAnalysisError] = useState("");
-  const [online, setOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
+  const [online, setOnline] = useState(true);
   const [expectedDrafts, setExpectedDrafts] = useState<StoredClip[]>([]);
   const [draftMessage, setDraftMessage] = useState("Videos stay in memory only until analysis starts.");
   const clipsRef = useRef<{ failed: Clip | null; reference: Clip | null }>({ failed: null, reference: null });
@@ -238,6 +260,7 @@ export function AnalyzeCapture() {
     let mounted = true;
     queueMicrotask(() => {
       if (!mounted) return;
+      setOnline(navigator.onLine);
       const drafts = readDrafts();
       setExpectedDrafts(drafts);
       if (drafts.length) setDraftMessage("Draft details found. Reselect the same files to safely resume; videos were not stored in the browser.");
@@ -298,6 +321,7 @@ export function AnalyzeCapture() {
   const startAnalysis = async () => {
     if (!failed || !reference || !ready) return;
     setAnalysisError("");
+    setUploadPercent(0);
 
     const toMetadata = (clip: Clip): ClipUploadMetadata => ({
       file_name: clip.file.name,
@@ -318,9 +342,12 @@ export function AnalyzeCapture() {
 
     try {
       const job = await createAnalysisJob(sessionId, {
-        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source },
-        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source },
-      }, setAnalysisStage, (createdJob) => {
+        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality },
+        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality },
+      }, (stage, percent) => {
+        setAnalysisStage(stage);
+        if (typeof percent === "number") setUploadPercent(percent);
+      }, (createdJob) => {
         localStorage.setItem(PENDING_JOB_KEY, JSON.stringify({
           job_id: createdJob.job_id,
           session_id: sessionId,
@@ -355,7 +382,7 @@ export function AnalyzeCapture() {
   const actionLabel = analysisStage === "creating"
     ? "Starting analysis..."
     : analysisStage === "uploading"
-      ? "Uploading both clips..."
+      ? `Uploading both clips… ${uploadPercent}%`
       : analysisStage === "finalizing"
         ? "Preparing comparison..."
         : analysisStage === "error"
@@ -389,6 +416,8 @@ export function AnalyzeCapture() {
           <div><span>3</span><p><b>Keep it short</b>Include setup through the key move, under 45 seconds.</p></div>
         </aside>
 
+        <CameraSetupCheck />
+
         <div className={styles.clipStack} aria-busy={restoring}>
           {restoring && <p className={styles.restoring}>Checking this phone for saved file details...</p>}
           {!restoring && expectedDrafts.length > 0 && !failed && !reference && (
@@ -416,7 +445,7 @@ export function AnalyzeCapture() {
       <div className={styles.bottomBar}>
         <div>
           <strong>{starting ? "Keep this page open" : ready ? "Both clips are ready" : "Add two valid clips"}</strong>
-          <span>{starting ? "Large phone videos can take a moment" : online ? "The route check opens after upload" : "Reconnect before starting analysis"}</span>
+          <span>{analysisStage === "uploading" ? `${uploadPercent}% securely uploaded` : starting ? "Large phone videos can take a moment" : online ? "The route check opens after upload" : "Reconnect before starting analysis"}</span>
         </div>
         <button type="button" onClick={startAnalysis} disabled={!ready || !online || starting}>
           {actionLabel}

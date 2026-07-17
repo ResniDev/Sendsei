@@ -45,6 +45,28 @@
 .cameraGuide p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.35; }
 .cameraGuide p b { display: block; margin-bottom: 2px; color: var(--ink); font-size: 11px; }
 
+.liveCheck { margin-bottom: 16px; padding: 17px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.liveCheck[data-active="true"] { border-color: #728a57; box-shadow: inset 0 0 0 1px rgba(114, 138, 87, .18); }
+.liveCheckHeading { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.liveCheckHeading p { margin: 0 0 4px; color: var(--muted); font-size: 9px; font-weight: 850; letter-spacing: .09em; text-transform: uppercase; }
+.liveCheckHeading h2 { margin: 0; font-size: 18px; letter-spacing: -.035em; }
+.liveCheckHeading > span { padding: 6px 8px; border-radius: 999px; background: #e9e6dd; color: var(--muted); font-size: 9px; font-weight: 850; letter-spacing: .06em; text-transform: uppercase; }
+.liveCheckHeading > span[data-rating="good"], .liveCheckHeading > span[data-rating="running"] { background: var(--lime); color: var(--ink); }
+.liveCheckHeading > span[data-rating="poor"] { background: #ffe4dc; color: #71331e; }
+.livePreview { position: relative; overflow: hidden; margin-top: 13px; border-radius: 12px; background: #20251f; aspect-ratio: 16 / 9; }
+.livePreview[hidden] { display: none; }
+.livePreview video { width: 100%; height: 100%; display: block; object-fit: cover; }
+.livePreview > div { position: absolute; inset: 12%; display: grid; place-items: center; border: 1px solid rgba(215, 255, 56, .8); border-radius: 30% 30% 8px 8px; pointer-events: none; }
+.livePreview > div span { padding: 4px 7px; background: rgba(16, 20, 16, .76); color: #eef2e5; font-size: 9px; font-weight: 750; }
+.liveMessage { margin: 12px 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.liveButton { min-height: 44px; padding: 0 16px; border: 1px solid var(--ink); border-radius: 999px; background: transparent; color: var(--ink); font-size: 11px; font-weight: 820; cursor: pointer; }
+.liveButton:disabled { opacity: .45; cursor: wait; }
+.qualitySummary { margin: 9px 0; padding: 9px 11px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; border-radius: 9px; background: #ece9df; color: var(--muted); }
+.qualitySummary[data-rating="good"] { background: rgba(215, 255, 56, .22); }
+.qualitySummary[data-rating="poor"] { background: #ffe4dc; color: #71331e; }
+.qualitySummary span { font-size: 9px; line-height: 1.25; }
+.qualitySummary b { display: block; color: var(--ink); font-size: 11px; }
+
 .clipStack { display: grid; gap: 14px; }
 .restoring { margin: 0; padding: 9px 12px; border-radius: 8px; background: rgba(215, 255, 56, .2); font-size: 11px; font-weight: 700; }
 .clipCard { overflow: hidden; border: 1px solid var(--line); border-radius: 19px; background: rgba(255, 253, 247, .72); }
@@ -111,6 +133,7 @@
   .intro h1 { font-size: clamp(42px, 13vw, 59px); }
   .intro > p:last-child { font-size: 15px; }
   .cameraGuide { padding: 15px; }
+  .liveCheck { padding: 14px; }
   .clipHeading { padding-inline: 14px; grid-template-columns: 31px minmax(0, 1fr) auto; gap: 8px; }
   .clipHeading h2 { font-size: 18px; }
   .statusPill { padding: 5px 7px; }

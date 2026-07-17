@@ -44,10 +44,24 @@ export interface CaptureMetadata {
   };
 }
 
+/** Advisory measurements produced on-device before upload. The worker must revalidate the video. */
+export interface CaptureQualityReport {
+  analyzer_version: "phone-frame-v1";
+  analyzed_at: string;
+  sample_count: number;
+  mean_brightness: number;
+  dark_frame_ratio: number;
+  blown_frame_ratio: number;
+  detail_score: number;
+  rating: "good" | "check" | "poor";
+  warnings: string[];
+}
+
 export interface AnalysisAttemptInput {
   attempt: AttemptKind;
   asset_id: string;
   capture: CaptureMetadata;
+  client_quality?: CaptureQualityReport;
 }
 
 export interface CreateAnalysisRequest {
@@ -79,6 +93,19 @@ export interface CreateAnalysisResponse {
   created_at: string;
   upload_targets: Record<AttemptKind, ResumableUploadTarget>;
   status_url: string;
+}
+
+export interface UploadReceipt {
+  asset_id: string;
+  size_bytes: number;
+  etag?: string;
+}
+
+export interface CompleteAnalysisUploadsRequest {
+  contract_version: AnalysisJobContractVersion;
+  client_request_id: string;
+  asset_ids: Record<AttemptKind, string>;
+  upload_receipts: Record<AttemptKind, UploadReceipt>;
 }
 
 export interface AnalysisProgress {
@@ -193,6 +220,14 @@ function positiveNumberAt(value: unknown, path: string, errors: ErrorList, integ
   return true;
 }
 
+function unitNumberAt(value: unknown, path: string, errors: ErrorList): boolean {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+    errors.push(`${path} must be between 0 and 1`);
+    return false;
+  }
+  return true;
+}
+
 function validateVersion(object: JsonObject, errors: ErrorList): void {
   if (object.contract_version !== ANALYSIS_JOB_CONTRACT_VERSION) {
     errors.push(`contract_version must equal ${ANALYSIS_JOB_CONTRACT_VERSION}`);
@@ -237,6 +272,24 @@ function validateAttempt(value: unknown, kind: AttemptKind, path: string, errors
   if (attempt.attempt !== kind) errors.push(`${path}.attempt must equal ${kind}`);
   stringAt(attempt.asset_id, `${path}.asset_id`, errors);
   validateCapture(attempt.capture, `${path}.capture`, errors);
+  if (attempt.client_quality !== undefined) {
+    const quality = objectAt(attempt.client_quality, `${path}.client_quality`, errors);
+    if (quality) {
+      if (quality.analyzer_version !== "phone-frame-v1") {
+        errors.push(`${path}.client_quality.analyzer_version must equal phone-frame-v1`);
+      }
+      timestampAt(quality.analyzed_at, `${path}.client_quality.analyzed_at`, errors);
+      positiveNumberAt(quality.sample_count, `${path}.client_quality.sample_count`, errors, true);
+      unitNumberAt(quality.mean_brightness, `${path}.client_quality.mean_brightness`, errors);
+      unitNumberAt(quality.dark_frame_ratio, `${path}.client_quality.dark_frame_ratio`, errors);
+      unitNumberAt(quality.blown_frame_ratio, `${path}.client_quality.blown_frame_ratio`, errors);
+      unitNumberAt(quality.detail_score, `${path}.client_quality.detail_score`, errors);
+      enumAt(quality.rating, ["good", "check", "poor"], `${path}.client_quality.rating`, errors);
+      if (!Array.isArray(quality.warnings) || quality.warnings.some((warning) => typeof warning !== "string" || warning.trim().length === 0)) {
+        errors.push(`${path}.client_quality.warnings must be an array of non-empty strings`);
+      }
+    }
+  }
 }
 
 function validateAttempts(value: unknown, path: string, errors: ErrorList): void {
@@ -334,6 +387,34 @@ export function validateCreateAnalysisResponse(value: unknown): ContractValidati
   if (targets) {
     validateUploadTarget(targets.failed, "failed", "response.upload_targets.failed", errors);
     validateUploadTarget(targets.reference, "reference", "response.upload_targets.reference", errors);
+  }
+  return result(errors);
+}
+
+export function validateCompleteAnalysisUploadsRequest(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  const request = objectAt(value, "upload_completion", errors);
+  if (!request) return result(errors);
+  validateVersion(request, errors);
+  stringAt(request.client_request_id, "upload_completion.client_request_id", errors);
+  const assetIds = objectAt(request.asset_ids, "upload_completion.asset_ids", errors);
+  const receipts = objectAt(request.upload_receipts, "upload_completion.upload_receipts", errors);
+
+  for (const kind of ["failed", "reference"] as const) {
+    const assetId = assetIds ? assetIds[kind] : undefined;
+    if (assetIds) stringAt(assetId, `upload_completion.asset_ids.${kind}`, errors);
+    const receipt = receipts ? objectAt(receipts[kind], `upload_completion.upload_receipts.${kind}`, errors) : undefined;
+    if (receipt) {
+      stringAt(receipt.asset_id, `upload_completion.upload_receipts.${kind}.asset_id`, errors);
+      positiveNumberAt(receipt.size_bytes, `upload_completion.upload_receipts.${kind}.size_bytes`, errors, true);
+      if (receipt.etag !== undefined) stringAt(receipt.etag, `upload_completion.upload_receipts.${kind}.etag`, errors);
+      if (typeof assetId === "string" && typeof receipt.asset_id === "string" && assetId !== receipt.asset_id) {
+        errors.push(`upload_completion.upload_receipts.${kind}.asset_id must match upload_completion.asset_ids.${kind}`);
+      }
+    }
+  }
+  if (assetIds && typeof assetIds.failed === "string" && assetIds.failed === assetIds.reference) {
+    errors.push("upload_completion.asset_ids must be distinct");
   }
   return result(errors);
 }

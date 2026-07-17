@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   validateAnalysisJob,
+  validateCompleteAnalysisUploadsRequest,
   validateCreateAnalysisRequest,
   validateGroundedReviewOutput,
 } from "../src/analysis.ts";
@@ -28,7 +29,22 @@ test("accepts a phone-first create-analysis request", () => {
     contract_version: "0.1.0",
     client_request_id: "phone-request-1",
     attempts: {
-      failed: { attempt: "failed", asset_id: "asset-failed", capture },
+      failed: {
+        attempt: "failed",
+        asset_id: "asset-failed",
+        capture,
+        client_quality: {
+          analyzer_version: "phone-frame-v1",
+          analyzed_at: "2026-07-17T16:00:01.000Z",
+          sample_count: 6,
+          mean_brightness: 0.53,
+          dark_frame_ratio: 0,
+          blown_frame_ratio: 0,
+          detail_score: 0.71,
+          rating: "good",
+          warnings: [],
+        },
+      },
       reference: { attempt: "reference", asset_id: "asset-reference", capture },
     },
     consent: { analyze_video: true, retain_video: false },
@@ -37,6 +53,65 @@ test("accepts a phone-first create-analysis request", () => {
   });
 
   assert.deepEqual(validation, { valid: true, errors: [] });
+});
+
+test("rejects malformed on-device quality measurements", () => {
+  const validation = validateCreateAnalysisRequest({
+    contract_version: "0.1.0",
+    client_request_id: "bad-quality",
+    attempts: {
+      failed: {
+        attempt: "failed",
+        asset_id: "asset-failed",
+        capture,
+        client_quality: {
+          analyzer_version: "phone-frame-v1",
+          analyzed_at: "not-a-date",
+          sample_count: 0,
+          mean_brightness: 1.4,
+          dark_frame_ratio: 0,
+          blown_frame_ratio: 0,
+          detail_score: 0.5,
+          rating: "perfect",
+          warnings: [""],
+        },
+      },
+      reference: { attempt: "reference", asset_id: "asset-reference", capture },
+    },
+    consent: { analyze_video: true, retain_video: false },
+  });
+
+  assert.equal(validation.valid, false);
+  assert(validation.errors.some((error) => error.includes("analyzed_at")));
+  assert(validation.errors.some((error) => error.includes("mean_brightness")));
+  assert(validation.errors.some((error) => error.includes("rating")));
+  assert(validation.errors.some((error) => error.includes("warnings")));
+});
+
+test("validates upload receipts against their assigned assets", () => {
+  const valid = validateCompleteAnalysisUploadsRequest({
+    contract_version: "0.1.0",
+    client_request_id: "phone-request-1",
+    asset_ids: { failed: "asset-failed", reference: "asset-reference" },
+    upload_receipts: {
+      failed: { asset_id: "asset-failed", size_bytes: 8_000_000, etag: "failed-etag" },
+      reference: { asset_id: "asset-reference", size_bytes: 9_000_000 },
+    },
+  });
+  assert.deepEqual(valid, { valid: true, errors: [] });
+
+  const mismatched = validateCompleteAnalysisUploadsRequest({
+    contract_version: "0.1.0",
+    client_request_id: "phone-request-1",
+    asset_ids: { failed: "asset-failed", reference: "asset-reference" },
+    upload_receipts: {
+      failed: { asset_id: "wrong-asset", size_bytes: 8_000_000 },
+      reference: { asset_id: "asset-reference", size_bytes: 0 },
+    },
+  });
+  assert.equal(mismatched.valid, false);
+  assert(mismatched.errors.some((error) => error.includes("must match")));
+  assert(mismatched.errors.some((error) => error.includes("size_bytes")));
 });
 
 test("rejects unknown device forms and reused assets", () => {
