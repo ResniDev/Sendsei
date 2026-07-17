@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sendsei.app/contracts/cv-evidence-0.1.0.schema.json",
+  "title": "Sendsei CV Evidence 0.1.0",
+  "type": "object",
+  "required": ["contract_version", "pipeline_version", "route", "attempts", "divergence_candidates", "evidence_frames", "limitations"],
+  "properties": {
+    "contract_version": { "const": "0.1.0" },
+    "pipeline_version": { "type": "string", "minLength": 1 },
+    "route": {
+      "type": "object",
+      "required": ["id", "name", "holds"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "holds": { "type": "array", "items": { "$ref": "#/$defs/hold" }, "minItems": 1 }
+      },
+      "additionalProperties": false
+    },
+    "attempts": {
+      "type": "object",
+      "required": ["failed", "reference"],
+      "properties": {
+        "failed": { "$ref": "#/$defs/attempt" },
+        "reference": { "$ref": "#/$defs/attempt" }
+      },
+      "additionalProperties": false
+    },
+    "divergence_candidates": { "type": "array", "items": { "type": "object" } },
+    "evidence_frames": { "type": "array", "items": { "$ref": "#/$defs/evidenceFrame" } },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "$defs": {
+    "hold": {
+      "type": "object",
+      "required": ["id", "label", "polygon", "role"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "polygon": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "array",
+            "prefixItems": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "number", "minimum": 0, "maximum": 1 }],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "role": { "enum": ["start", "finish", "hand", "foot", "mixed"] }
+      },
+      "additionalProperties": false
+    },
+    "attempt": {
+      "type": "object",
+      "required": ["video_url", "duration_ms", "phases"],
+      "properties": {
+        "video_url": { "type": "string" },
+        "duration_ms": { "type": "integer", "minimum": 1 },
+        "phases": { "type": "array", "items": { "type": "object" }, "minItems": 1 }
+      }
+    },
+    "evidenceFrame": {
+      "type": "object",
+      "required": ["frame_id", "attempt", "phase_id", "time_ms", "image_url", "caption", "visible_landmarks"],
+      "properties": {
+        "frame_id": { "type": "string" },
+        "attempt": { "enum": ["failed", "reference"] },
+        "phase_id": { "type": "string" },
+        "time_ms": { "type": "integer", "minimum": 0 },
+        "image_url": { "type": "string" },
+        "caption": { "type": "string" },
+        "visible_landmarks": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
+

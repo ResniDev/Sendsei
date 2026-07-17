@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sendsei.app/contracts/review-0.1.0.schema.json",
+  "title": "Sendsei Review 0.1.0",
+  "type": "object",
+  "required": ["contract_version", "summary", "first_divergence", "timeline_marks", "one_cue", "drill", "limitations"],
+  "properties": {
+    "contract_version": { "const": "0.1.0" },
+    "summary": { "type": "string" },
+    "first_divergence": {
+      "type": "object",
+      "required": ["phase_id", "failed_frame_id", "reference_frame_id", "observation", "inference", "evidence_quality", "metric_ids", "alternative_explanations"],
+      "properties": {
+        "phase_id": { "type": "string" },
+        "failed_frame_id": { "type": "string" },
+        "reference_frame_id": { "type": "string" },
+        "observation": { "type": "string" },
+        "inference": { "type": "string" },
+        "evidence_quality": { "enum": ["high", "medium", "low", "insufficient"] },
+        "metric_ids": { "type": "array", "items": { "type": "string" } },
+        "alternative_explanations": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "timeline_marks": { "type": "array", "items": { "type": "object" } },
+    "one_cue": { "type": "string" },
+    "drill": { "type": "string" },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}
+

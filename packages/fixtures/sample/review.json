@@ -1,0 +1,22 @@
+{
+  "contract_version": "0.1.0",
+  "summary": "Both attempts follow the same hold sequence through the right edge. The first observable divergence appears while initiating the high-left reach.",
+  "first_divergence": {
+    "phase_id": "P4",
+    "failed_frame_id": "F-104",
+    "reference_frame_id": "R-097",
+    "observation": "In the failed attempt, the projected hip proxy drifts farther right and the stable pause before the reach is shorter than in the reference attempt.",
+    "inference": "A more deliberate setup may make the reach easier to control, but the video cannot establish force or a definitive cause for the fall.",
+    "evidence_quality": "medium",
+    "metric_ids": ["M-F-P4-DRIFT", "M-F-P4-PAUSE", "M-R-P4-DRIFT", "M-R-P4-PAUSE"],
+    "alternative_explanations": ["The hidden right foot may have changed contact before the reach.", "Differences in fatigue or grip quality are not observable in the clips."]
+  },
+  "timeline_marks": [
+    { "id": "T1", "phase_id": "P1", "at_ms": 2500, "label": "Same setup", "category": "observed", "note": "Both attempts establish on the same start holds.", "metric_ids": [] },
+    { "id": "T2", "phase_id": "P3", "at_ms": 12600, "label": "Matched sequence", "category": "observed", "note": "Both attempts reach the right edge after the left rail.", "metric_ids": ["M-F-P3-TIME", "M-R-P3-TIME"] },
+    { "id": "T3", "phase_id": "P4", "at_ms": 17640, "label": "First divergence", "category": "calculated", "note": "Projected hip drift and pre-reach pause differ at the high-left move.", "metric_ids": ["M-F-P4-DRIFT", "M-F-P4-PAUSE", "M-R-P4-DRIFT", "M-R-P4-PAUSE"] }
+  ],
+  "one_cue": "Settle over the right foot, pause, then reach left.",
+  "drill": "Repeat the move three times with a one-count pause before the high-left reach. Stop if the right foot is not clearly established.",
+  "limitations": ["Right-foot evidence is ambiguous for 18 frames in the failed attempt.", "This review does not measure strength, force, depth, injury risk, or send probability."]
+}

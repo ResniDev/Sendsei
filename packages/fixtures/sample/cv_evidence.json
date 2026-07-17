@@ -1,0 +1,75 @@
+{
+  "contract_version": "0.1.0",
+  "pipeline_version": "fixture-0.1.0",
+  "route": {
+    "id": "demo-route",
+    "name": "North Wall · Lime V4",
+    "holds": [
+      { "id": "H1", "label": "Start left", "polygon": [[0.18, 0.82], [0.28, 0.80], [0.27, 0.87], [0.17, 0.88]], "role": "start" },
+      { "id": "H2", "label": "Start right", "polygon": [[0.50, 0.79], [0.61, 0.77], [0.63, 0.84], [0.52, 0.86]], "role": "start" },
+      { "id": "H3", "label": "Left rail", "polygon": [[0.22, 0.55], [0.32, 0.52], [0.34, 0.58], [0.24, 0.61]], "role": "hand" },
+      { "id": "H4", "label": "Right edge", "polygon": [[0.61, 0.49], [0.70, 0.47], [0.72, 0.54], [0.63, 0.56]], "role": "hand" },
+      { "id": "H5", "label": "High left", "polygon": [[0.31, 0.28], [0.40, 0.25], [0.42, 0.31], [0.33, 0.34]], "role": "hand" },
+      { "id": "H6", "label": "Finish", "polygon": [[0.59, 0.12], [0.72, 0.10], [0.74, 0.17], [0.61, 0.19]], "role": "finish" }
+    ]
+  },
+  "attempts": {
+    "failed": {
+      "video_url": "",
+      "duration_ms": 24000,
+      "phases": [
+        {
+          "phase_id": "P1", "label": "Establish", "start_ms": 0, "end_ms": 4800,
+          "contacts": [{ "limb": "left_hand", "hold_id": "H1", "confidence": 0.98, "status": "confirmed" }, { "limb": "right_hand", "hold_id": "H2", "confidence": 0.98, "status": "confirmed" }],
+          "landmarks": [{ "time_ms": 2500, "points": { "head": { "x": 0.44, "y": 0.66, "visibility": 0.98 }, "left_shoulder": { "x": 0.36, "y": 0.70, "visibility": 0.97 }, "right_shoulder": { "x": 0.50, "y": 0.69, "visibility": 0.97 }, "left_hand": { "x": 0.23, "y": 0.83, "visibility": 0.96 }, "right_hand": { "x": 0.57, "y": 0.81, "visibility": 0.96 }, "hip": { "x": 0.43, "y": 0.78, "visibility": 0.95 }, "left_foot": { "x": 0.31, "y": 0.94, "visibility": 0.92 }, "right_foot": { "x": 0.52, "y": 0.93, "visibility": 0.91 } } }],
+          "metrics": [{ "id": "M-F-P1-PAUSE", "label": "Setup pause", "value": 820, "unit": "ms", "description": "Stable interval before the first move." }],
+          "evidence_quality": "high", "low_quality_reasons": []
+        },
+        {
+          "phase_id": "P2", "label": "Left rail", "start_ms": 4800, "end_ms": 9800,
+          "contacts": [{ "limb": "left_hand", "hold_id": "H3", "confidence": 0.94, "status": "confirmed" }, { "limb": "right_hand", "hold_id": "H2", "confidence": 0.96, "status": "confirmed" }],
+          "landmarks": [{ "time_ms": 7100, "points": { "head": { "x": 0.43, "y": 0.51 }, "left_shoulder": { "x": 0.36, "y": 0.57 }, "right_shoulder": { "x": 0.50, "y": 0.58 }, "left_hand": { "x": 0.28, "y": 0.56 }, "right_hand": { "x": 0.57, "y": 0.81 }, "hip": { "x": 0.46, "y": 0.69 }, "left_foot": { "x": 0.31, "y": 0.86 }, "right_foot": { "x": 0.57, "y": 0.84 } } }],
+          "metrics": [{ "id": "M-F-P2-HIP", "label": "Projected hip distance", "value": 0.31, "unit": "normalized", "description": "2D hip-to-wall-plane proxy; not a 3D measurement." }],
+          "evidence_quality": "high", "low_quality_reasons": []
+        },
+        {
+          "phase_id": "P3", "label": "Right edge", "start_ms": 9800, "end_ms": 15100,
+          "contacts": [{ "limb": "left_hand", "hold_id": "H3", "confidence": 0.95, "status": "confirmed" }, { "limb": "right_hand", "hold_id": "H4", "confidence": 0.91, "status": "confirmed" }],
+          "landmarks": [{ "time_ms": 12600, "points": { "head": { "x": 0.48, "y": 0.41 }, "left_shoulder": { "x": 0.39, "y": 0.48 }, "right_shoulder": { "x": 0.53, "y": 0.47 }, "left_hand": { "x": 0.28, "y": 0.56 }, "right_hand": { "x": 0.66, "y": 0.51 }, "hip": { "x": 0.49, "y": 0.62 }, "left_foot": { "x": 0.33, "y": 0.76 }, "right_foot": { "x": 0.58, "y": 0.73 } } }],
+          "metrics": [{ "id": "M-F-P3-TIME", "label": "Transition time", "value": 1420, "unit": "ms", "description": "Time from stable left rail contact to stable right edge contact." }],
+          "evidence_quality": "medium", "low_quality_reasons": ["Right wrist is partially occluded for 7 frames."]
+        },
+        {
+          "phase_id": "P4", "label": "High left", "start_ms": 15100, "end_ms": 20500,
+          "contacts": [{ "limb": "left_hand", "hold_id": "H5", "confidence": 0.90, "status": "confirmed" }, { "limb": "right_foot", "hold_id": "H2", "confidence": 0.62, "status": "ambiguous" }],
+          "landmarks": [{ "time_ms": 17640, "points": { "head": { "x": 0.48, "y": 0.30 }, "left_shoulder": { "x": 0.41, "y": 0.38 }, "right_shoulder": { "x": 0.55, "y": 0.39 }, "left_hand": { "x": 0.36, "y": 0.29 }, "right_hand": { "x": 0.66, "y": 0.51 }, "hip": { "x": 0.56, "y": 0.55 }, "left_foot": { "x": 0.34, "y": 0.69 }, "right_foot": { "x": 0.61, "y": 0.79, "visibility": 0.55 } } }],
+          "metrics": [{ "id": "M-F-P4-DRIFT", "label": "Projected hip drift", "value": 0.17, "unit": "normalized", "description": "Rightward 2D displacement during the reach." }, { "id": "M-F-P4-PAUSE", "label": "Pre-reach pause", "value": 180, "unit": "ms", "description": "Stable interval before initiating the reach." }],
+          "evidence_quality": "medium", "low_quality_reasons": ["Right foot is hidden for 18 frames; its contact remains ambiguous."]
+        },
+        {
+          "phase_id": "P5", "label": "Finish attempt", "start_ms": 20500, "end_ms": 24000,
+          "contacts": [{ "limb": "left_hand", "hold_id": "H5", "confidence": 0.88, "status": "confirmed" }],
+          "landmarks": [], "metrics": [], "evidence_quality": "low", "low_quality_reasons": ["Climber exits the route after the failed reach."]
+        }
+      ]
+    },
+    "reference": {
+      "video_url": "",
+      "duration_ms": 22000,
+      "phases": [
+        { "phase_id": "P1", "label": "Establish", "start_ms": 0, "end_ms": 4300, "contacts": [{ "limb": "left_hand", "hold_id": "H1", "confidence": 0.98, "status": "confirmed" }, { "limb": "right_hand", "hold_id": "H2", "confidence": 0.98, "status": "confirmed" }], "landmarks": [], "metrics": [{ "id": "M-R-P1-PAUSE", "label": "Setup pause", "value": 860, "unit": "ms", "description": "Stable interval before the first move." }], "evidence_quality": "high", "low_quality_reasons": [] },
+        { "phase_id": "P2", "label": "Left rail", "start_ms": 4300, "end_ms": 8700, "contacts": [{ "limb": "left_hand", "hold_id": "H3", "confidence": 0.97, "status": "confirmed" }], "landmarks": [], "metrics": [{ "id": "M-R-P2-HIP", "label": "Projected hip distance", "value": 0.28, "unit": "normalized", "description": "2D hip-to-wall-plane proxy; not a 3D measurement." }], "evidence_quality": "high", "low_quality_reasons": [] },
+        { "phase_id": "P3", "label": "Right edge", "start_ms": 8700, "end_ms": 13300, "contacts": [{ "limb": "right_hand", "hold_id": "H4", "confidence": 0.96, "status": "confirmed" }], "landmarks": [], "metrics": [{ "id": "M-R-P3-TIME", "label": "Transition time", "value": 1310, "unit": "ms", "description": "Time from stable left rail contact to stable right edge contact." }], "evidence_quality": "high", "low_quality_reasons": [] },
+        { "phase_id": "P4", "label": "High left", "start_ms": 13300, "end_ms": 17800, "contacts": [{ "limb": "left_hand", "hold_id": "H5", "confidence": 0.95, "status": "confirmed" }, { "limb": "right_foot", "hold_id": "H2", "confidence": 0.93, "status": "confirmed" }], "landmarks": [{ "time_ms": 15520, "points": { "head": { "x": 0.46, "y": 0.30 }, "left_shoulder": { "x": 0.39, "y": 0.38 }, "right_shoulder": { "x": 0.53, "y": 0.39 }, "left_hand": { "x": 0.36, "y": 0.29 }, "right_hand": { "x": 0.66, "y": 0.51 }, "hip": { "x": 0.47, "y": 0.55 }, "left_foot": { "x": 0.34, "y": 0.69 }, "right_foot": { "x": 0.57, "y": 0.81 } } }], "metrics": [{ "id": "M-R-P4-DRIFT", "label": "Projected hip drift", "value": 0.06, "unit": "normalized", "description": "Rightward 2D displacement during the reach." }, { "id": "M-R-P4-PAUSE", "label": "Pre-reach pause", "value": 720, "unit": "ms", "description": "Stable interval before initiating the reach." }], "evidence_quality": "high", "low_quality_reasons": [] },
+        { "phase_id": "P5", "label": "Finish", "start_ms": 17800, "end_ms": 22000, "contacts": [{ "limb": "right_hand", "hold_id": "H6", "confidence": 0.96, "status": "confirmed" }], "landmarks": [], "metrics": [], "evidence_quality": "high", "low_quality_reasons": [] }
+      ]
+    }
+  },
+  "divergence_candidates": [{ "id": "D1", "phase_id": "P4", "failed_metric_ids": ["M-F-P4-DRIFT", "M-F-P4-PAUSE"], "reference_metric_ids": ["M-R-P4-DRIFT", "M-R-P4-PAUSE"], "reason": "The failed attempt initiates the high-left reach with a shorter pause and more rightward projected hip drift.", "evidence_quality": "medium" }],
+  "evidence_frames": [
+    { "frame_id": "F-104", "attempt": "failed", "phase_id": "P4", "time_ms": 17640, "image_url": "", "caption": "Failed attempt at high-left initiation", "visible_landmarks": ["head", "shoulders", "left_hand", "right_hand", "hip", "left_foot"] },
+    { "frame_id": "R-097", "attempt": "reference", "phase_id": "P4", "time_ms": 15520, "image_url": "", "caption": "Reference attempt at high-left initiation", "visible_landmarks": ["head", "shoulders", "left_hand", "right_hand", "hip", "left_foot", "right_foot"] }
+  ],
+  "limitations": ["This is a hand-authored frontend fixture, not measured CV output.", "The camera view is 2D; depth, force, and definitive causality are not observable."]
+}
+
