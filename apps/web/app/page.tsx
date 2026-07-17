@@ -20,7 +20,7 @@ export default function Home() {
           </p>
           <div className="hero-actions">
             <Link className="button button-primary" href="/review">Try the sample review</Link>
-            <Link className="button button-ghost" href="/upload">Review my attempt</Link>
+            <Link className="button button-ghost" href="/analyze">Analyze on my phone</Link>
           </div>
           <p className="trust-line"><span /> Evidence first · no fake send scores · no account required</p>
         </div>

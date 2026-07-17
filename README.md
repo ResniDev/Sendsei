@@ -4,10 +4,10 @@ Sendsei turns two fixed-camera bouldering clips—one failed attempt and one suc
 
 ## Current status
 
-Phase 0 is underway. The frontend, shared contracts, and a complete manual sample are available without depending on the computer-vision pipeline.
+The phone-first analysis groundwork is active. Capture, direct-upload handoff, durable job status, shared contracts, grounded OpenAI review generation, and a complete manual sample are available without running the computer-vision pipeline in the browser.
 
-- `apps/web`: public product shell and fixture-driven review
-- `packages/contracts`: versioned TypeScript contracts and reference validation
+- `apps/web`: phone capture, analysis facade, grounded review service, and review UI
+- `packages/contracts`: versioned mobile job/evidence contracts and runtime validation
 - `packages/fixtures`: manual sample evidence and expected review
 - `services/cv`: reserved for Gabo; intentionally untouched
 - `infra`: reserved for Gabo; intentionally untouched
@@ -21,7 +21,7 @@ npm install --prefix apps/web
 npm run dev
 ```
 
-Open the local address printed by the app. The sample review uses synthetic visual stages until the consented demo videos are added.
+Open the local address printed by the app. `/analyze` is the real phone capture flow. It keeps clips on-device until the configured worker returns direct-upload targets. The sample review uses synthetic visual stages until the consented demo videos are added.
 
 ## Validate
 
@@ -38,4 +38,3 @@ npm run lint
 - Low-quality or occluded evidence causes the product to qualify or abstain.
 
 See [BUILD_PLAN_YOU_GABO.md](BUILD_PLAN_YOU_GABO.md) for ownership and [docs/STATUS.md](docs/STATUS.md) for the active handoff checklist.
-

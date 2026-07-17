@@ -1,0 +1,62 @@
+export const reviewOutputSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "contract_version",
+    "summary",
+    "first_divergence",
+    "timeline_marks",
+    "one_cue",
+    "drill",
+    "limitations",
+  ],
+  properties: {
+    contract_version: { type: "string", const: "0.1.0" },
+    summary: { type: "string", minLength: 1 },
+    first_divergence: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "phase_id",
+        "failed_frame_id",
+        "reference_frame_id",
+        "observation",
+        "inference",
+        "evidence_quality",
+        "metric_ids",
+        "alternative_explanations",
+      ],
+      properties: {
+        phase_id: { type: "string", minLength: 1 },
+        failed_frame_id: { type: "string", minLength: 1 },
+        reference_frame_id: { type: "string", minLength: 1 },
+        observation: { type: "string", minLength: 1 },
+        inference: { type: "string", minLength: 1 },
+        evidence_quality: { enum: ["high", "medium", "low", "insufficient"] },
+        metric_ids: { type: "array", items: { type: "string" } },
+        alternative_explanations: { type: "array", items: { type: "string" } },
+      },
+    },
+    timeline_marks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "phase_id", "at_ms", "label", "category", "note", "metric_ids"],
+        properties: {
+          id: { type: "string" },
+          phase_id: { type: "string" },
+          at_ms: { type: "number", minimum: 0 },
+          label: { type: "string" },
+          category: { enum: ["observed", "calculated", "inferred"] },
+          note: { type: "string" },
+          metric_ids: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    one_cue: { type: "string", minLength: 1 },
+    drill: { type: "string", minLength: 1 },
+    limitations: { type: "array", items: { type: "string" } },
+  },
+} as const;
+

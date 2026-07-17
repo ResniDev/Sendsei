@@ -1,0 +1,56 @@
+.page {
+  --ink: #101410;
+  --paper: #f4f1e8;
+  --surface: #fffdf7;
+  --muted: #676d64;
+  --line: #d8d4c8;
+  --lime: #d7ff38;
+  min-height: 100dvh;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.header { width: min(100% - 32px, 720px); height: 64px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(16,20,16,.14); }
+.brand { display: inline-flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 850; letter-spacing: -.04em; }
+.brand > span { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 8px 8px 3px 8px; background: var(--ink); color: var(--lime); font-size: 14px; transform: rotate(-4deg); }
+.jobLabel { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.card { width: min(100% - 32px, 720px); min-height: 520px; margin: 52px auto 0; padding: clamp(28px, 7vw, 60px); display: flex; flex-direction: column; justify-content: center; border: 1px solid var(--line); border-radius: 26px 26px 8px 26px; background: var(--surface); box-shadow: 12px 14px 0 #ded9cc; }
+.eyebrow { margin: 0 0 14px; font-size: 10px; font-weight: 850; letter-spacing: .15em; text-transform: uppercase; }
+.card h1 { max-width: 580px; margin: 0; font-size: clamp(42px, 9vw, 68px); line-height: .93; letter-spacing: -.06em; }
+.lede { max-width: 550px; margin: 22px 0 0; color: var(--muted); font-size: 16px; line-height: 1.5; }
+.progressTrack { height: 14px; margin-top: 48px; overflow: hidden; border: 1px solid var(--ink); border-radius: 999px; background: #e8e4da; }
+.progressTrack > span { height: 100%; display: block; border-right: 1px solid var(--ink); background: var(--lime); transition: width .5s ease; }
+.progressMeta { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.progressMeta strong { font-size: 12px; }
+.progressMeta span { color: var(--muted); font-size: 10px; text-align: right; }
+.steps { margin: 42px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; list-style: none; }
+.steps li { padding-top: 9px; border-top: 3px solid var(--line); color: #898d85; font-size: 9px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.steps li[data-active="true"] { border-color: var(--lime); color: var(--ink); }
+.honestyNote { margin-top: 28px; padding: 16px; display: grid; gap: 5px; border-left: 4px solid #e7a32f; background: #fff1ca; font-size: 12px; line-height: 1.45; }
+.honestyNote span { color: #62511f; }
+.primaryAction, .secondaryAction { min-height: 52px; margin-top: 30px; padding: 0 21px; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; border-radius: 999px; font-size: 12px; font-weight: 850; cursor: pointer; }
+.primaryAction { border: 1px solid var(--ink); background: var(--ink); color: var(--paper); box-shadow: 4px 4px 0 var(--lime); }
+.secondaryAction { border: 1px solid var(--ink); background: transparent; color: var(--ink); }
+.actionRow { display: flex; flex-wrap: wrap; gap: 10px; }
+.footnote { width: min(100% - 32px, 720px); margin: 28px auto 0; color: var(--muted); font-size: 10px; text-align: center; }
+
+@media (max-width: 480px) {
+  .header, .card, .footnote { width: min(100% - 24px, 720px); }
+  .header { height: 58px; }
+  .jobLabel { max-width: 100px; text-align: right; }
+  .card { min-height: calc(100dvh - 150px); margin-top: 22px; padding: 28px 20px; border-radius: 20px 20px 6px 20px; box-shadow: 7px 8px 0 #ded9cc; }
+  .card h1 { font-size: clamp(40px, 13vw, 56px); }
+  .lede { font-size: 15px; }
+  .progressTrack { margin-top: 38px; }
+  .steps { margin-top: 34px; }
+  .progressMeta { align-items: flex-start; }
+  .progressMeta span { max-width: 190px; }
+  .primaryAction, .secondaryAction { width: 100%; align-self: stretch; }
+  .actionRow { display: grid; grid-template-columns: 1fr; }
+  .actionRow .secondaryAction { margin-top: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progressTrack > span { transition: none; }
+}

@@ -1,0 +1,453 @@
+import type { AttemptKind, CvEvidence, Review } from "./index";
+
+export const ANALYSIS_JOB_CONTRACT_VERSION = "0.1.0" as const;
+export type AnalysisJobContractVersion = typeof ANALYSIS_JOB_CONTRACT_VERSION;
+
+export type AnalysisJobState =
+  | "queued"
+  | "uploading"
+  | "processing"
+  | "reviewing"
+  | "succeeded"
+  | "failed";
+
+export type AnalysisProgressStage =
+  | "waiting_for_uploads"
+  | "validating_capture"
+  | "extracting_frames"
+  | "detecting_pose"
+  | "tracking_holds"
+  | "segmenting_moves"
+  | "comparing_attempts"
+  | "grounding_review"
+  | "complete";
+
+export interface CaptureMetadata {
+  captured_at: string;
+  source: "camera" | "library";
+  device: {
+    form_factor: "phone" | "tablet" | "desktop";
+    platform: "ios" | "android" | "other";
+    model?: string;
+    os_version?: string;
+  };
+  video: {
+    file_name?: string;
+    last_modified_ms?: number;
+    duration_ms: number;
+    width_px: number;
+    height_px: number;
+    rotation_degrees: 0 | 90 | 180 | 270;
+    frame_rate?: number;
+    mime_type: string;
+    size_bytes: number;
+  };
+}
+
+export interface AnalysisAttemptInput {
+  attempt: AttemptKind;
+  asset_id: string;
+  capture: CaptureMetadata;
+}
+
+export interface CreateAnalysisRequest {
+  contract_version: AnalysisJobContractVersion;
+  client_request_id: string;
+  attempts: Record<AttemptKind, AnalysisAttemptInput>;
+  consent: {
+    analyze_video: true;
+    retain_video: boolean;
+  };
+  locale?: string;
+  time_zone?: string;
+}
+
+export interface ResumableUploadTarget {
+  asset_id: string;
+  upload_url: string;
+  protocol: "tus" | "multipart";
+  method: "PATCH" | "PUT" | "POST";
+  chunk_size_bytes: number;
+  expires_at: string;
+  headers: Record<string, string>;
+}
+
+export interface CreateAnalysisResponse {
+  contract_version: AnalysisJobContractVersion;
+  job_id: string;
+  state: "queued" | "uploading";
+  created_at: string;
+  upload_targets: Record<AttemptKind, ResumableUploadTarget>;
+  status_url: string;
+}
+
+export interface AnalysisProgress {
+  stage: AnalysisProgressStage;
+  percent: number;
+  updated_at: string;
+  message?: string;
+}
+
+export interface AnalysisJobError {
+  code:
+    | "upload_incomplete"
+    | "unsupported_video"
+    | "capture_quality_too_low"
+    | "analysis_failed"
+    | "review_failed";
+  message: string;
+  retryable: boolean;
+  attempt?: AttemptKind;
+}
+
+export interface AnalysisJob {
+  contract_version: AnalysisJobContractVersion;
+  job_id: string;
+  state: AnalysisJobState;
+  created_at: string;
+  updated_at: string;
+  progress: AnalysisProgress;
+  result_url?: string;
+  error?: AnalysisJobError;
+}
+
+/** Input handed to analysis after both mobile uploads are finalized. */
+export interface AnalysisEvidenceInput {
+  contract_version: AnalysisJobContractVersion;
+  job_id: string;
+  attempts: Record<AttemptKind, AnalysisAttemptInput>;
+  received_at: string;
+}
+
+/** Atomic result: a review cannot be delivered without the evidence it cites. */
+export interface GroundedReviewOutput {
+  contract_version: AnalysisJobContractVersion;
+  job_id: string;
+  generated_at: string;
+  evidence: CvEvidence;
+  review: Review;
+}
+
+export interface ContractValidationResult {
+  valid: boolean;
+  errors: string[];
+}
+
+type JsonObject = Record<string, unknown>;
+type ErrorList = string[];
+
+const JOB_STATES: readonly AnalysisJobState[] = [
+  "queued", "uploading", "processing", "reviewing", "succeeded", "failed",
+];
+const PROGRESS_STAGES: readonly AnalysisProgressStage[] = [
+  "waiting_for_uploads", "validating_capture", "extracting_frames", "detecting_pose",
+  "tracking_holds", "segmenting_moves", "comparing_attempts", "grounding_review", "complete",
+];
+const ERROR_CODES: readonly AnalysisJobError["code"][] = [
+  "upload_incomplete", "unsupported_video", "capture_quality_too_low", "analysis_failed", "review_failed",
+];
+
+function objectAt(value: unknown, path: string, errors: ErrorList): JsonObject | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    errors.push(`${path} must be an object`);
+    return undefined;
+  }
+  return value as JsonObject;
+}
+
+function stringAt(value: unknown, path: string, errors: ErrorList): value is string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    errors.push(`${path} must be a non-empty string`);
+    return false;
+  }
+  return true;
+}
+
+function timestampAt(value: unknown, path: string, errors: ErrorList): value is string {
+  if (!stringAt(value, path, errors)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value) || Number.isNaN(Date.parse(value))) {
+    errors.push(`${path} must be an ISO-8601 timestamp`);
+    return false;
+  }
+  return true;
+}
+
+function enumAt<T extends string | number>(
+  value: unknown,
+  allowed: readonly T[],
+  path: string,
+  errors: ErrorList,
+): value is T {
+  if (!allowed.includes(value as T)) {
+    errors.push(`${path} must be one of: ${allowed.join(", ")}`);
+    return false;
+  }
+  return true;
+}
+
+function positiveNumberAt(value: unknown, path: string, errors: ErrorList, integer = false): boolean {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || (integer && !Number.isInteger(value))) {
+    errors.push(`${path} must be a positive${integer ? " integer" : " number"}`);
+    return false;
+  }
+  return true;
+}
+
+function validateVersion(object: JsonObject, errors: ErrorList): void {
+  if (object.contract_version !== ANALYSIS_JOB_CONTRACT_VERSION) {
+    errors.push(`contract_version must equal ${ANALYSIS_JOB_CONTRACT_VERSION}`);
+  }
+}
+
+function validateCapture(value: unknown, path: string, errors: ErrorList): void {
+  const capture = objectAt(value, path, errors);
+  if (!capture) return;
+  timestampAt(capture.captured_at, `${path}.captured_at`, errors);
+  enumAt(capture.source, ["camera", "library"], `${path}.source`, errors);
+
+  const device = objectAt(capture.device, `${path}.device`, errors);
+  if (device) {
+    enumAt(device.form_factor, ["phone", "tablet", "desktop"], `${path}.device.form_factor`, errors);
+    enumAt(device.platform, ["ios", "android", "other"], `${path}.device.platform`, errors);
+    if (device.model !== undefined) stringAt(device.model, `${path}.device.model`, errors);
+    if (device.os_version !== undefined) stringAt(device.os_version, `${path}.device.os_version`, errors);
+  }
+
+  const video = objectAt(capture.video, `${path}.video`, errors);
+  if (video) {
+    if (video.file_name !== undefined) stringAt(video.file_name, `${path}.video.file_name`, errors);
+    if (video.last_modified_ms !== undefined && (typeof video.last_modified_ms !== "number" || !Number.isInteger(video.last_modified_ms) || video.last_modified_ms < 0)) {
+      errors.push(`${path}.video.last_modified_ms must be a non-negative integer`);
+    }
+    positiveNumberAt(video.duration_ms, `${path}.video.duration_ms`, errors, true);
+    if (typeof video.duration_ms === "number" && video.duration_ms > 45_000) errors.push(`${path}.video.duration_ms must not exceed 45000`);
+    positiveNumberAt(video.width_px, `${path}.video.width_px`, errors, true);
+    positiveNumberAt(video.height_px, `${path}.video.height_px`, errors, true);
+    enumAt(video.rotation_degrees, [0, 90, 180, 270], `${path}.video.rotation_degrees`, errors);
+    if (video.frame_rate !== undefined) positiveNumberAt(video.frame_rate, `${path}.video.frame_rate`, errors);
+    stringAt(video.mime_type, `${path}.video.mime_type`, errors);
+    positiveNumberAt(video.size_bytes, `${path}.video.size_bytes`, errors, true);
+    if (typeof video.size_bytes === "number" && video.size_bytes > 104_857_600) errors.push(`${path}.video.size_bytes must not exceed 104857600`);
+  }
+}
+
+function validateAttempt(value: unknown, kind: AttemptKind, path: string, errors: ErrorList): void {
+  const attempt = objectAt(value, path, errors);
+  if (!attempt) return;
+  if (attempt.attempt !== kind) errors.push(`${path}.attempt must equal ${kind}`);
+  stringAt(attempt.asset_id, `${path}.asset_id`, errors);
+  validateCapture(attempt.capture, `${path}.capture`, errors);
+}
+
+function validateAttempts(value: unknown, path: string, errors: ErrorList): void {
+  const attempts = objectAt(value, path, errors);
+  if (!attempts) return;
+  validateAttempt(attempts.failed, "failed", `${path}.failed`, errors);
+  validateAttempt(attempts.reference, "reference", `${path}.reference`, errors);
+  if (attempts.failed && attempts.reference) {
+    const failed = attempts.failed as JsonObject;
+    const reference = attempts.reference as JsonObject;
+    if (typeof failed.asset_id === "string" && failed.asset_id === reference.asset_id) {
+      errors.push(`${path} must use a distinct asset_id for each attempt`);
+    }
+  }
+}
+
+function result(errors: ErrorList): ContractValidationResult {
+  return { valid: errors.length === 0, errors };
+}
+
+function validateGroundingReferences(evidence: CvEvidence, review: Review): ContractValidationResult {
+  const phaseIds = new Set(Object.values(evidence.attempts).flatMap((attempt) =>
+    attempt.phases.map((phase) => phase.phase_id)));
+  const frameIds = new Set(evidence.evidence_frames.map((frame) => frame.frame_id));
+  const metricIds = new Set(Object.values(evidence.attempts).flatMap((attempt) =>
+    attempt.phases.flatMap((phase) => phase.metrics.map((metric) => metric.id))));
+  const errors: string[] = [];
+  const requireId = (kind: string, id: string, ids: Set<string>) => {
+    if (!ids.has(id)) errors.push(`Unknown ${kind}: ${id}`);
+  };
+
+  requireId("phase_id", review.first_divergence.phase_id, phaseIds);
+  requireId("frame_id", review.first_divergence.failed_frame_id, frameIds);
+  requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  review.first_divergence.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
+  review.timeline_marks.forEach((mark) => {
+    requireId("phase_id", mark.phase_id, phaseIds);
+    mark.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
+  });
+  return result(errors);
+}
+
+export function validateCaptureMetadata(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  validateCapture(value, "capture", errors);
+  return result(errors);
+}
+
+export function validateCreateAnalysisRequest(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  const request = objectAt(value, "request", errors);
+  if (!request) return result(errors);
+  validateVersion(request, errors);
+  stringAt(request.client_request_id, "request.client_request_id", errors);
+  validateAttempts(request.attempts, "request.attempts", errors);
+  const consent = objectAt(request.consent, "request.consent", errors);
+  if (consent) {
+    if (consent.analyze_video !== true) errors.push("request.consent.analyze_video must be true");
+    if (typeof consent.retain_video !== "boolean") errors.push("request.consent.retain_video must be a boolean");
+  }
+  if (request.locale !== undefined) stringAt(request.locale, "request.locale", errors);
+  if (request.time_zone !== undefined) stringAt(request.time_zone, "request.time_zone", errors);
+  return result(errors);
+}
+
+function validateUploadTarget(value: unknown, kind: AttemptKind, path: string, errors: ErrorList): void {
+  const target = objectAt(value, path, errors);
+  if (!target) return;
+  stringAt(target.asset_id, `${path}.asset_id`, errors);
+  stringAt(target.upload_url, `${path}.upload_url`, errors);
+  enumAt(target.protocol, ["tus", "multipart"], `${path}.protocol`, errors);
+  enumAt(target.method, ["PATCH", "PUT", "POST"], `${path}.method`, errors);
+  positiveNumberAt(target.chunk_size_bytes, `${path}.chunk_size_bytes`, errors, true);
+  timestampAt(target.expires_at, `${path}.expires_at`, errors);
+  const headers = objectAt(target.headers, `${path}.headers`, errors);
+  if (headers) {
+    for (const [name, headerValue] of Object.entries(headers)) {
+      stringAt(name, `${path}.headers key`, errors);
+      if (typeof headerValue !== "string") errors.push(`${path}.headers.${name} must be a string`);
+    }
+  }
+  if (kind.length === 0) errors.push(`${path} has an invalid attempt kind`);
+}
+
+export function validateCreateAnalysisResponse(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  const response = objectAt(value, "response", errors);
+  if (!response) return result(errors);
+  validateVersion(response, errors);
+  stringAt(response.job_id, "response.job_id", errors);
+  enumAt(response.state, ["queued", "uploading"], "response.state", errors);
+  timestampAt(response.created_at, "response.created_at", errors);
+  stringAt(response.status_url, "response.status_url", errors);
+  const targets = objectAt(response.upload_targets, "response.upload_targets", errors);
+  if (targets) {
+    validateUploadTarget(targets.failed, "failed", "response.upload_targets.failed", errors);
+    validateUploadTarget(targets.reference, "reference", "response.upload_targets.reference", errors);
+  }
+  return result(errors);
+}
+
+function validateProgress(value: unknown, path: string, errors: ErrorList): AnalysisProgressStage | undefined {
+  const progress = objectAt(value, path, errors);
+  if (!progress) return undefined;
+  const validStage = enumAt(progress.stage, PROGRESS_STAGES, `${path}.stage`, errors);
+  if (typeof progress.percent !== "number" || !Number.isFinite(progress.percent) || progress.percent < 0 || progress.percent > 100) {
+    errors.push(`${path}.percent must be between 0 and 100`);
+  }
+  timestampAt(progress.updated_at, `${path}.updated_at`, errors);
+  if (progress.message !== undefined) stringAt(progress.message, `${path}.message`, errors);
+  return validStage ? progress.stage as AnalysisProgressStage : undefined;
+}
+
+export function validateAnalysisJob(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  const job = objectAt(value, "job", errors);
+  if (!job) return result(errors);
+  validateVersion(job, errors);
+  stringAt(job.job_id, "job.job_id", errors);
+  const validState = enumAt(job.state, JOB_STATES, "job.state", errors);
+  timestampAt(job.created_at, "job.created_at", errors);
+  timestampAt(job.updated_at, "job.updated_at", errors);
+  const stage = validateProgress(job.progress, "job.progress", errors);
+
+  if (validState && job.state === "succeeded") {
+    stringAt(job.result_url, "job.result_url", errors);
+    if (stage !== "complete") errors.push("job.progress.stage must be complete when job.state is succeeded");
+  } else if (job.result_url !== undefined) {
+    errors.push("job.result_url is only allowed when job.state is succeeded");
+  }
+
+  if (validState && job.state === "failed") {
+    const error = objectAt(job.error, "job.error", errors);
+    if (error) {
+      enumAt(error.code, ERROR_CODES, "job.error.code", errors);
+      stringAt(error.message, "job.error.message", errors);
+      if (typeof error.retryable !== "boolean") errors.push("job.error.retryable must be a boolean");
+      if (error.attempt !== undefined) enumAt(error.attempt, ["failed", "reference"], "job.error.attempt", errors);
+    }
+  } else if (job.error !== undefined) {
+    errors.push("job.error is only allowed when job.state is failed");
+  }
+  return result(errors);
+}
+
+export function validateAnalysisEvidenceInput(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  const input = objectAt(value, "evidence_input", errors);
+  if (!input) return result(errors);
+  validateVersion(input, errors);
+  stringAt(input.job_id, "evidence_input.job_id", errors);
+  validateAttempts(input.attempts, "evidence_input.attempts", errors);
+  timestampAt(input.received_at, "evidence_input.received_at", errors);
+  return result(errors);
+}
+
+export function validateGroundedReviewOutput(value: unknown): ContractValidationResult {
+  const errors: ErrorList = [];
+  const output = objectAt(value, "grounded_review", errors);
+  if (!output) return result(errors);
+  validateVersion(output, errors);
+  stringAt(output.job_id, "grounded_review.job_id", errors);
+  timestampAt(output.generated_at, "grounded_review.generated_at", errors);
+  const evidence = objectAt(output.evidence, "grounded_review.evidence", errors);
+  const review = objectAt(output.review, "grounded_review.review", errors);
+  if (evidence && evidence.contract_version !== "0.1.0") {
+    errors.push("grounded_review.evidence.contract_version must equal 0.1.0");
+  }
+  if (evidence) {
+    stringAt(evidence.pipeline_version, "grounded_review.evidence.pipeline_version", errors);
+    objectAt(evidence.route, "grounded_review.evidence.route", errors);
+    objectAt(evidence.attempts, "grounded_review.evidence.attempts", errors);
+    if (!Array.isArray(evidence.divergence_candidates)) errors.push("grounded_review.evidence.divergence_candidates must be an array");
+    if (!Array.isArray(evidence.evidence_frames)) errors.push("grounded_review.evidence.evidence_frames must be an array");
+    if (!Array.isArray(evidence.limitations)) errors.push("grounded_review.evidence.limitations must be an array");
+  }
+  if (review && review.contract_version !== "0.1.0") {
+    errors.push("grounded_review.review.contract_version must equal 0.1.0");
+  }
+  if (review) {
+    stringAt(review.summary, "grounded_review.review.summary", errors);
+    objectAt(review.first_divergence, "grounded_review.review.first_divergence", errors);
+    if (!Array.isArray(review.timeline_marks)) errors.push("grounded_review.review.timeline_marks must be an array");
+    stringAt(review.one_cue, "grounded_review.review.one_cue", errors);
+    stringAt(review.drill, "grounded_review.review.drill", errors);
+    if (!Array.isArray(review.limitations)) errors.push("grounded_review.review.limitations must be an array");
+  }
+  if (evidence && review) {
+    try {
+      const references = validateGroundingReferences(evidence as unknown as CvEvidence, review as unknown as Review);
+      errors.push(...references.errors.map((error) => `grounded_review.review: ${error}`));
+
+      const firstDivergence = review.first_divergence as JsonObject;
+      const frames = evidence.evidence_frames as unknown[];
+      const failedFrame = frames.find((frame) => (frame as JsonObject).frame_id === firstDivergence.failed_frame_id) as JsonObject | undefined;
+      const referenceFrame = frames.find((frame) => (frame as JsonObject).frame_id === firstDivergence.reference_frame_id) as JsonObject | undefined;
+      if (failedFrame && failedFrame.attempt !== "failed") {
+        errors.push("grounded_review.review.first_divergence.failed_frame_id must cite a failed-attempt frame");
+      }
+      if (referenceFrame && referenceFrame.attempt !== "reference") {
+        errors.push("grounded_review.review.first_divergence.reference_frame_id must cite a reference-attempt frame");
+      }
+      if (failedFrame && failedFrame.phase_id !== firstDivergence.phase_id) {
+        errors.push("grounded_review.review.first_divergence.failed_frame_id must cite the divergence phase");
+      }
+      if (referenceFrame && referenceFrame.phase_id !== firstDivergence.phase_id) {
+        errors.push("grounded_review.review.first_divergence.reference_frame_id must cite the divergence phase");
+      }
+    } catch {
+      errors.push("grounded_review evidence and review must have valid 0.1.0 shapes");
+    }
+  }
+  return result(errors);
+}

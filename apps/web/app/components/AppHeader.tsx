@@ -8,7 +8,7 @@ export function AppHeader({ compact = false }: { compact?: boolean }) {
       </Link>
       <nav aria-label="Primary navigation">
         <Link href="/review">Sample review</Link>
-        <Link className="nav-cta" href="/upload">Review an attempt</Link>
+        <Link className="nav-cta" href="/analyze">Analyze on your phone</Link>
       </nav>
     </header>
   );

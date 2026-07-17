@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "npm --prefix apps/web run dev",
     "build": "npm --prefix apps/web run build",
-    "test": "npm --prefix apps/web test",
+    "test": "npm --prefix packages/contracts test && npm --prefix apps/web test",
+    "test:contracts": "npm --prefix packages/contracts test",
+    "test:web": "npm --prefix apps/web test",
     "lint": "npm --prefix apps/web run lint"
   }
 }
-

@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sendsei.app/contracts/analysis-job-0.1.0.schema.json",
+  "title": "Sendsei Phone-first Analysis Job 0.1.0",
+  "description": "Shared request, upload, progress, evidence-input, and grounded-result structures for asynchronous mobile analysis.",
+  "$defs": {
+    "attemptKind": { "enum": ["failed", "reference"] },
+    "captureMetadata": {
+      "type": "object",
+      "required": ["captured_at", "source", "device", "video"],
+      "properties": {
+        "captured_at": { "type": "string", "format": "date-time" },
+        "source": { "enum": ["camera", "library"] },
+        "device": {
+          "type": "object",
+          "required": ["form_factor", "platform"],
+          "properties": {
+            "form_factor": { "enum": ["phone", "tablet", "desktop"] },
+            "platform": { "enum": ["ios", "android", "other"] },
+            "model": { "type": "string", "minLength": 1 },
+            "os_version": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "video": {
+          "type": "object",
+          "required": ["duration_ms", "width_px", "height_px", "rotation_degrees", "mime_type", "size_bytes"],
+          "properties": {
+            "file_name": { "type": "string", "minLength": 1, "maxLength": 180 },
+            "last_modified_ms": { "type": "integer", "minimum": 0 },
+            "duration_ms": { "type": "integer", "minimum": 1, "maximum": 45000 },
+            "width_px": { "type": "integer", "minimum": 1 },
+            "height_px": { "type": "integer", "minimum": 1 },
+            "rotation_degrees": { "enum": [0, 90, 180, 270] },
+            "frame_rate": { "type": "number", "exclusiveMinimum": 0 },
+            "mime_type": { "type": "string", "minLength": 1 },
+            "size_bytes": { "type": "integer", "minimum": 1, "maximum": 104857600 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "attemptInput": {
+      "type": "object",
+      "required": ["attempt", "asset_id", "capture"],
+      "properties": {
+        "attempt": { "$ref": "#/$defs/attemptKind" },
+        "asset_id": { "type": "string", "minLength": 1 },
+        "capture": { "$ref": "#/$defs/captureMetadata" }
+      },
+      "additionalProperties": false
+    },
+    "attempts": {
+      "type": "object",
+      "required": ["failed", "reference"],
+      "properties": {
+        "failed": { "$ref": "#/$defs/attemptInput" },
+        "reference": { "$ref": "#/$defs/attemptInput" }
+      },
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "required": ["stage", "percent", "updated_at"],
+      "properties": {
+        "stage": { "enum": ["waiting_for_uploads", "validating_capture", "extracting_frames", "detecting_pose", "tracking_holds", "segmenting_moves", "comparing_attempts", "grounding_review", "complete"] },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "uploadTarget": {
+      "type": "object",
+      "required": ["asset_id", "upload_url", "protocol", "method", "chunk_size_bytes", "expires_at", "headers"],
+      "properties": {
+        "asset_id": { "type": "string", "minLength": 1 },
+        "upload_url": { "type": "string", "minLength": 1 },
+        "protocol": { "enum": ["tus", "multipart"] },
+        "method": { "enum": ["PATCH", "PUT", "POST"] },
+        "chunk_size_bytes": { "type": "integer", "minimum": 1 },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "title": "CreateAnalysisRequest",
+      "type": "object",
+      "required": ["contract_version", "client_request_id", "attempts", "consent"],
+      "properties": {
+        "contract_version": { "const": "0.1.0" },
+        "client_request_id": { "type": "string", "minLength": 1 },
+        "attempts": { "$ref": "#/$defs/attempts" },
+        "consent": {
+          "type": "object",
+          "required": ["analyze_video", "retain_video"],
+          "properties": {
+            "analyze_video": { "const": true },
+            "retain_video": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "locale": { "type": "string", "minLength": 1 },
+        "time_zone": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "CreateAnalysisResponse",
+      "type": "object",
+      "required": ["contract_version", "job_id", "state", "created_at", "upload_targets", "status_url"],
+      "properties": {
+        "contract_version": { "const": "0.1.0" },
+        "job_id": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["queued", "uploading"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "upload_targets": {
+          "type": "object",
+          "required": ["failed", "reference"],
+          "properties": {
+            "failed": { "$ref": "#/$defs/uploadTarget" },
+            "reference": { "$ref": "#/$defs/uploadTarget" }
+          },
+          "additionalProperties": false
+        },
+        "status_url": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "AnalysisJob",
+      "type": "object",
+      "required": ["contract_version", "job_id", "state", "created_at", "updated_at", "progress"],
+      "properties": {
+        "contract_version": { "const": "0.1.0" },
+        "job_id": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["queued", "uploading", "processing", "reviewing", "succeeded", "failed"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "progress": { "$ref": "#/$defs/progress" },
+        "result_url": { "type": "string", "minLength": 1 },
+        "error": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "AnalysisEvidenceInput",
+      "type": "object",
+      "required": ["contract_version", "job_id", "attempts", "received_at"],
+      "properties": {
+        "contract_version": { "const": "0.1.0" },
+        "job_id": { "type": "string", "minLength": 1 },
+        "attempts": { "$ref": "#/$defs/attempts" },
+        "received_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "GroundedReviewOutput",
+      "type": "object",
+      "required": ["contract_version", "job_id", "generated_at", "evidence", "review"],
+      "properties": {
+        "contract_version": { "const": "0.1.0" },
+        "job_id": { "type": "string", "minLength": 1 },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "evidence": { "$ref": "cv-evidence.schema.json" },
+        "review": { "$ref": "review.schema.json" }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

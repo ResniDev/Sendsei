@@ -8,6 +8,6 @@ dist/
 !.env.example
 coverage/
 *.log
+*.tsbuildinfo
 .DS_Store
 apps/web/.git-starter-backup/
-

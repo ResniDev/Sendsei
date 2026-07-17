@@ -5,11 +5,12 @@ The public Sendsei product shell and fixture-driven Game Review.
 ## Surfaces
 
 - `/` — product story and sample entry point
-- `/upload` — local clip-selection prototype
+- `/analyze` — phone-first capture, validation, direct upload, and status recovery
+- `/upload` — compatibility redirect to `/analyze`
 - `/confirm` — route-hold confirmation prototype
-- `/review` — synchronized fixture review with evidence levels and one cue
+- `/review` — synchronized fixture or validated job review with evidence levels and one cue
 
-The web app consumes shared types from `../../packages/contracts/` and manual data from `../../packages/fixtures/sample/`. It intentionally contains no CV worker, upload infrastructure, database, or authentication.
+The web app consumes shared types from `../../packages/contracts/` and manual data from `../../packages/fixtures/sample/`. It exposes a provider-neutral facade for Gabo's worker and performs grounded OpenAI review generation, but intentionally contains no CV implementation or object-storage infrastructure.
 
 ## Run
 
