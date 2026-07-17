@@ -57,11 +57,64 @@ export interface CaptureQualityReport {
   warnings: string[];
 }
 
+export interface MotionTimelinePoint {
+  timestampMs: number;
+  energy: number | null;
+  state: "movement" | "stall";
+}
+
+export interface ObservedMotionPhase {
+  phaseId: string;
+  kind: "movement" | "stall";
+  startMs: number;
+  endMs: number;
+  meanMotionEnergy: number;
+}
+
+export interface CompletedVideoEvidence {
+  status: "completed";
+  analyzerVersion: "browser-video-evidence-v1";
+  durationMs: number;
+  sampleCount: number;
+  sampledFrameSize: { width: number; height: number };
+  brightness: { mean: number; minimum: number; maximum: number };
+  sharpness: { mean: number; minimum: number; maximum: number };
+  movementThreshold: number;
+  motionTimeline: MotionTimelinePoint[];
+  phases: ObservedMotionPhase[];
+  keyMoments: {
+    firstMovementMs: number | null;
+    peakMotionMs: number | null;
+    longestStall: { startMs: number; endMs: number } | null;
+  };
+  limitations: string[];
+}
+
+export interface AbstainedVideoEvidence {
+  status: "abstained";
+  analyzerVersion: "browser-video-evidence-v1";
+  durationMs: number | null;
+  limitations: string[];
+  abstention: {
+    code:
+      | "analysis_aborted"
+      | "media_decode_failed"
+      | "metadata_unavailable"
+      | "canvas_unavailable"
+      | "insufficient_frames";
+    message: string;
+    retryable: boolean;
+  };
+}
+
+export type OnDeviceVideoEvidence = CompletedVideoEvidence | AbstainedVideoEvidence;
+
 export interface AnalysisAttemptInput {
   attempt: AttemptKind;
   asset_id: string;
   capture: CaptureMetadata;
   client_quality?: CaptureQualityReport;
+  client_motion?: OnDeviceVideoEvidence;
 }
 
 export interface CreateAnalysisRequest {
@@ -228,6 +281,14 @@ function unitNumberAt(value: unknown, path: string, errors: ErrorList): boolean 
   return true;
 }
 
+function nonNegativeNumberAt(value: unknown, path: string, errors: ErrorList, integer = false): boolean {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || (integer && !Number.isInteger(value))) {
+    errors.push(`${path} must be a non-negative${integer ? " integer" : " number"}`);
+    return false;
+  }
+  return true;
+}
+
 function validateVersion(object: JsonObject, errors: ErrorList): void {
   if (object.contract_version !== ANALYSIS_JOB_CONTRACT_VERSION) {
     errors.push(`contract_version must equal ${ANALYSIS_JOB_CONTRACT_VERSION}`);
@@ -266,6 +327,76 @@ function validateCapture(value: unknown, path: string, errors: ErrorList): void 
   }
 }
 
+function validateStringArray(value: unknown, path: string, errors: ErrorList): void {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim().length === 0)) {
+    errors.push(`${path} must be an array of non-empty strings`);
+  }
+}
+
+function validateClientMotion(value: unknown, path: string, errors: ErrorList): void {
+  const motion = objectAt(value, path, errors);
+  if (!motion) return;
+  enumAt(motion.status, ["completed", "abstained"], `${path}.status`, errors);
+  if (motion.analyzerVersion !== "browser-video-evidence-v1") {
+    errors.push(`${path}.analyzerVersion must equal browser-video-evidence-v1`);
+  }
+  validateStringArray(motion.limitations, `${path}.limitations`, errors);
+
+  if (motion.status === "abstained") {
+    if (motion.durationMs !== null) nonNegativeNumberAt(motion.durationMs, `${path}.durationMs`, errors, true);
+    const abstention = objectAt(motion.abstention, `${path}.abstention`, errors);
+    if (abstention) {
+      enumAt(abstention.code, ["analysis_aborted", "media_decode_failed", "metadata_unavailable", "canvas_unavailable", "insufficient_frames"], `${path}.abstention.code`, errors);
+      stringAt(abstention.message, `${path}.abstention.message`, errors);
+      if (typeof abstention.retryable !== "boolean") errors.push(`${path}.abstention.retryable must be a boolean`);
+    }
+    return;
+  }
+  if (motion.status !== "completed") return;
+
+  positiveNumberAt(motion.durationMs, `${path}.durationMs`, errors, true);
+  positiveNumberAt(motion.sampleCount, `${path}.sampleCount`, errors, true);
+  const frameSize = objectAt(motion.sampledFrameSize, `${path}.sampledFrameSize`, errors);
+  if (frameSize) {
+    positiveNumberAt(frameSize.width, `${path}.sampledFrameSize.width`, errors, true);
+    positiveNumberAt(frameSize.height, `${path}.sampledFrameSize.height`, errors, true);
+  }
+  for (const field of ["brightness", "sharpness"] as const) {
+    const summary = objectAt(motion[field], `${path}.${field}`, errors);
+    if (summary) {
+      unitNumberAt(summary.mean, `${path}.${field}.mean`, errors);
+      unitNumberAt(summary.minimum, `${path}.${field}.minimum`, errors);
+      unitNumberAt(summary.maximum, `${path}.${field}.maximum`, errors);
+    }
+  }
+  unitNumberAt(motion.movementThreshold, `${path}.movementThreshold`, errors);
+  if (!Array.isArray(motion.motionTimeline) || motion.motionTimeline.length < 2) {
+    errors.push(`${path}.motionTimeline must contain at least two samples`);
+  } else {
+    motion.motionTimeline.forEach((item, index) => {
+      const point = objectAt(item, `${path}.motionTimeline[${index}]`, errors);
+      if (!point) return;
+      nonNegativeNumberAt(point.timestampMs, `${path}.motionTimeline[${index}].timestampMs`, errors, true);
+      if (point.energy !== null) unitNumberAt(point.energy, `${path}.motionTimeline[${index}].energy`, errors);
+      enumAt(point.state, ["movement", "stall"], `${path}.motionTimeline[${index}].state`, errors);
+    });
+  }
+  if (!Array.isArray(motion.phases) || motion.phases.length === 0) {
+    errors.push(`${path}.phases must contain at least one observed phase`);
+  } else {
+    motion.phases.forEach((item, index) => {
+      const phase = objectAt(item, `${path}.phases[${index}]`, errors);
+      if (!phase) return;
+      stringAt(phase.phaseId, `${path}.phases[${index}].phaseId`, errors);
+      enumAt(phase.kind, ["movement", "stall"], `${path}.phases[${index}].kind`, errors);
+      nonNegativeNumberAt(phase.startMs, `${path}.phases[${index}].startMs`, errors, true);
+      nonNegativeNumberAt(phase.endMs, `${path}.phases[${index}].endMs`, errors, true);
+      unitNumberAt(phase.meanMotionEnergy, `${path}.phases[${index}].meanMotionEnergy`, errors);
+    });
+  }
+  objectAt(motion.keyMoments, `${path}.keyMoments`, errors);
+}
+
 function validateAttempt(value: unknown, kind: AttemptKind, path: string, errors: ErrorList): void {
   const attempt = objectAt(value, path, errors);
   if (!attempt) return;
@@ -289,6 +420,9 @@ function validateAttempt(value: unknown, kind: AttemptKind, path: string, errors
         errors.push(`${path}.client_quality.warnings must be an array of non-empty strings`);
       }
     }
+  }
+  if (attempt.client_motion !== undefined) {
+    validateClientMotion(attempt.client_motion, `${path}.client_motion`, errors);
   }
 }
 

@@ -34,6 +34,8 @@ export interface PersistedAssetInput {
   objectKey: string;
   expectedContentType: string;
   expectedSizeBytes: number;
+  uploadTokenHash: string;
+  uploadExpiresAt: string;
   capture: unknown;
   clientQuality?: unknown;
 }
@@ -80,6 +82,8 @@ export interface AnalysisAssetRow {
   upload_state: "pending" | "verified" | "deleted";
   expected_content_type: string;
   expected_size_bytes: number;
+  upload_token_hash: string;
+  upload_expires_at: string;
   uploaded_size_bytes: number | null;
   uploaded_etag: string | null;
   capture_json: string;
@@ -125,13 +129,20 @@ const INSERT_ASSET = `
   INSERT OR IGNORE INTO analysis_assets (
     asset_id, job_id, attempt, object_key, upload_state,
     expected_content_type, expected_size_bytes, capture_json,
-    client_quality_json, retention_until, created_at
-  ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+    upload_token_hash, upload_expires_at, client_quality_json,
+    retention_until, created_at
+  ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 const VERIFY_ASSET = `
   UPDATE analysis_assets
   SET upload_state = 'verified', uploaded_size_bytes = ?, uploaded_etag = ?, verified_at = ?
+  WHERE asset_id = ? AND job_id = ? AND upload_state = 'pending'
+`;
+
+const REFRESH_UPLOAD_AUTHORIZATION = `
+  UPDATE analysis_assets
+  SET upload_token_hash = ?, upload_expires_at = ?
   WHERE asset_id = ? AND job_id = ? AND upload_state = 'pending'
 `;
 
@@ -146,6 +157,13 @@ const MARK_ASSET_DELETED = `
   UPDATE analysis_assets
   SET upload_state = 'deleted', deleted_at = ?
   WHERE asset_id = ? AND upload_state != 'deleted'
+`;
+
+const SUCCEED_JOB = `
+  UPDATE analysis_jobs
+  SET state = 'succeeded', progress_stage = 'complete', progress_percent = 100,
+      progress_message = ?, result_object_key = ?, updated_at = ?
+  WHERE job_id = ? AND state IN ('queued', 'processing', 'reviewing')
 `;
 
 function json(value: unknown): string {
@@ -208,6 +226,8 @@ export class AnalysisPersistence {
         asset.expectedContentType,
         asset.expectedSizeBytes,
         json(asset.capture),
+        asset.uploadTokenHash,
+        asset.uploadExpiresAt,
         asset.clientQuality === undefined ? null : json(asset.clientQuality),
         input.retentionUntil,
         input.now,
@@ -219,6 +239,25 @@ export class AnalysisPersistence {
       if (!persisted) throw new Error("analysis_job_assets_not_persisted");
       return persisted;
     });
+  }
+
+  async markSucceededWithResult(
+    jobId: string,
+    resultObjectKey: string,
+    now: string,
+  ): Promise<PersistedJob> {
+    await this.db.prepare(SUCCEED_JOB).bind(
+      "Evidence-backed review is ready.",
+      resultObjectKey,
+      now,
+      jobId,
+    ).run();
+    const updated = await this.getJob(jobId);
+    if (!updated) throw new Error("analysis_job_not_found");
+    if (updated.job.state !== "succeeded" || updated.job.result_object_key !== resultObjectKey) {
+      throw new Error("analysis_job_not_ready_for_result");
+    }
+    return updated;
   }
 
   async getJob(jobId: string): Promise<PersistedJob | null> {
@@ -266,13 +305,35 @@ export class AnalysisPersistence {
       jobId,
     ));
     statements.push(this.db.prepare(QUEUE_JOB).bind(
-      "Uploads verified; ready for deterministic analysis.",
+      "Uploads verified. Waiting for the evidence processor; no analysis result exists yet.",
       now,
       now,
       jobId,
     ));
     await this.db.batch(statements);
 
+    const updated = await this.getJob(jobId);
+    if (!updated) throw new Error("analysis_job_disappeared");
+    return updated;
+  }
+
+  async refreshUploadAuthorizations(
+    jobId: string,
+    authorizations: Record<AttemptKind, { tokenHash: string; expiresAt: string }>,
+  ): Promise<PersistedJob> {
+    const persisted = await this.getJob(jobId);
+    if (!persisted) throw new Error("analysis_job_not_found");
+    if (persisted.job.state !== "uploading") throw new Error("analysis_uploads_already_finalized");
+    await this.db.batch((["failed", "reference"] as const).map((attempt) => {
+      const asset = persisted.assets[attempt];
+      const authorization = authorizations[attempt];
+      return this.db.prepare(REFRESH_UPLOAD_AUTHORIZATION).bind(
+        authorization.tokenHash,
+        authorization.expiresAt,
+        asset.asset_id,
+        jobId,
+      );
+    }));
     const updated = await this.getJob(jobId);
     if (!updated) throw new Error("analysis_job_disappeared");
     return updated;

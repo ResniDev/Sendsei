@@ -1,5 +1,6 @@
 import type {
   CaptureMetadata,
+  OnDeviceVideoEvidence,
   CaptureQualityReport,
   CreateAnalysisRequest,
   CreateAnalysisResponse,
@@ -9,8 +10,8 @@ import type {
 export type ClipUploadMetadata = CaptureMetadata["video"];
 
 export type AnalysisFiles = {
-  failed: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null };
-  reference: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null };
+  failed: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence };
+  reference: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence };
 };
 
 export type AnalysisClientStage = "creating" | "uploading" | "finalizing";
@@ -183,12 +184,14 @@ export async function createAnalysisJob(
         asset_id: `${clientRequestId}-failed`,
         capture: { captured_at: capturedAt, source: clips.failed.source, device, video: clips.failed.metadata },
         ...(clips.failed.quality ? { client_quality: clips.failed.quality } : {}),
+        client_motion: clips.failed.motion,
       },
       reference: {
         attempt: "reference",
         asset_id: `${clientRequestId}-reference`,
         capture: { captured_at: capturedAt, source: clips.reference.source, device, video: clips.reference.metadata },
         ...(clips.reference.quality ? { client_quality: clips.reference.quality } : {}),
+        client_motion: clips.reference.motion,
       },
     },
     consent: { analyze_video: true, retain_video: false },

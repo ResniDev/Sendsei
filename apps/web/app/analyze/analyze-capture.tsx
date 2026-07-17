@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
-import type { CaptureQualityReport } from "@sendsei/contracts";
+import type { CaptureQualityReport, OnDeviceVideoEvidence } from "@sendsei/contracts";
 import { analyzeVideoQuality } from "@/lib/capture/quality-analyzer";
+import { analyzeBrowserVideoEvidence } from "@/lib/analysis/browser-video-evidence";
 import { createAnalysisJob, type ClipUploadMetadata } from "./analysis-client";
 import { CameraSetupCheck } from "./camera-setup-check";
 import styles from "./analyze.module.css";
@@ -20,6 +21,7 @@ type Clip = {
   errors: string[];
   warnings: string[];
   quality: CaptureQualityReport | null;
+  motion: OnDeviceVideoEvidence | null;
   saved: boolean;
 };
 
@@ -130,16 +132,25 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
   if (width && height && Math.max(width, height) < 720) warnings.push("Low resolution may hide hands or feet. A 720p or better clip works best.");
 
   let quality: CaptureQualityReport | null = null;
+  let motion: OnDeviceVideoEvidence | null = null;
   if (errors.length === 0) {
-    try {
-      quality = await analyzeVideoQuality(previewUrl);
+    const [qualityResult, motionResult] = await Promise.allSettled([
+      analyzeVideoQuality(previewUrl),
+      analyzeBrowserVideoEvidence(file),
+    ]);
+    if (qualityResult.status === "fulfilled") {
+      quality = qualityResult.value;
       warnings.push(...quality.warnings);
-    } catch {
-      warnings.push("This phone could not sample the clip locally. The server will run the full quality check after upload.");
+    } else {
+      warnings.push("This phone could not finish the light and detail check. Keep the wall bright and the phone fixed.");
+    }
+    if (motionResult.status === "fulfilled") motion = motionResult.value;
+    if (!motion || motion.status === "abstained") {
+      errors.push(motion?.abstention.message || "This phone could not decode movement evidence from the clip. Export it as MP4 and try again.");
     }
   }
 
-  return { file, source, duration, width, height, previewUrl, errors, warnings, quality };
+  return { file, source, duration, width, height, previewUrl, errors, warnings, quality, motion };
 }
 
 function fileFingerprint(file: File) {
@@ -210,6 +221,13 @@ function ClipCard({
               <span><b>{Math.round(clip.quality.mean_brightness * 100)}%</b> light</span>
               <span><b>{Math.round(clip.quality.detail_score * 100)}%</b> detail</span>
               <span><b>{clip.quality.sample_count}</b> sampled frames</span>
+            </div>
+          )}
+          {clip.motion?.status === "completed" && (
+            <div className={styles.qualitySummary}>
+              <span><b>{clip.motion.sampleCount}</b> motion samples</span>
+              <span><b>{clip.motion.phases.filter((phase) => phase.kind === "movement").length}</b> movement windows</span>
+              <span><b>{clip.motion.phases.filter((phase) => phase.kind === "stall").length}</b> still windows</span>
             </div>
           )}
           <p className={styles.saveState}>{clip.saved ? "File details saved locally; the video stays only in this open page" : "The video stays only while this page remains open"}</p>
@@ -341,9 +359,10 @@ export function AnalyzeCapture() {
     }
 
     try {
+      if (!failed.motion || !reference.motion) throw new Error("Movement evidence is missing. Reselect both clips so this phone can analyze them.");
       const job = await createAnalysisJob(sessionId, {
-        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality },
-        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality },
+        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality, motion: failed.motion },
+        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion },
       }, (stage, percent) => {
         setAnalysisStage(stage);
         if (typeof percent === "number") setUploadPercent(percent);

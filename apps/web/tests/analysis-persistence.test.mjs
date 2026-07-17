@@ -3,7 +3,12 @@ import test from "node:test";
 
 const { AnalysisPersistence } = await import("../lib/persistence/analysis-persistence.ts");
 const { createDirectUploadTargets } = await import("../lib/persistence/direct-upload-plan.ts");
+const { handleHostedIngestionRequest } = await import("../lib/persistence/hosted-ingestion.ts");
 const { ANALYSIS_SCHEMA_STATEMENTS } = await import("../db/schema.ts");
+const {
+  validateCompleteAnalysisUploadsRequest,
+  validateCreateAnalysisRequest,
+} = await import("../../../packages/contracts/src/analysis.ts");
 
 function normalized(sql) {
   return sql.replace(/\s+/g, " ").trim().toLowerCase();
@@ -51,7 +56,8 @@ class FakeStatement {
     }
     if (sql.startsWith("insert or ignore into analysis_assets")) {
       const [assetId, jobId, attempt, objectKey, expectedContentType,
-        expectedSizeBytes, captureJson, clientQualityJson, retentionUntil, createdAt] = this.values;
+        expectedSizeBytes, captureJson, uploadTokenHash, uploadExpiresAt,
+        clientQualityJson, retentionUntil, createdAt] = this.values;
       if (![...this.database.assets.values()].some((asset) =>
         asset.asset_id === assetId || (asset.job_id === jobId && asset.attempt === attempt))) {
         this.database.assets.set(assetId, {
@@ -62,6 +68,8 @@ class FakeStatement {
           upload_state: "pending",
           expected_content_type: expectedContentType,
           expected_size_bytes: expectedSizeBytes,
+          upload_token_hash: uploadTokenHash,
+          upload_expires_at: uploadExpiresAt,
           uploaded_size_bytes: null,
           uploaded_etag: null,
           capture_json: captureJson,
@@ -71,6 +79,14 @@ class FakeStatement {
           verified_at: null,
           deleted_at: null,
         });
+      }
+      return { success: true };
+    }
+    if (sql.startsWith("update analysis_assets set upload_token_hash = ?")) {
+      const [uploadTokenHash, uploadExpiresAt, assetId, jobId] = this.values;
+      const asset = this.database.assets.get(assetId);
+      if (asset?.job_id === jobId && asset.upload_state === "pending") {
+        Object.assign(asset, { upload_token_hash: uploadTokenHash, upload_expires_at: uploadExpiresAt });
       }
       return { success: true };
     }
@@ -106,6 +122,21 @@ class FakeStatement {
       const [deletedAt, assetId] = this.values;
       const asset = this.database.assets.get(assetId);
       if (asset?.upload_state !== "deleted") Object.assign(asset, { upload_state: "deleted", deleted_at: deletedAt });
+      return { success: true };
+    }
+    if (sql.startsWith("update analysis_jobs set state = 'succeeded'")) {
+      const [message, resultObjectKey, updatedAt, jobId] = this.values;
+      const job = this.database.jobs.get(jobId);
+      if (["queued", "processing", "reviewing"].includes(job?.state)) {
+        Object.assign(job, {
+          state: "succeeded",
+          progress_stage: "complete",
+          progress_percent: 100,
+          progress_message: message,
+          result_object_key: resultObjectKey,
+          updated_at: updatedAt,
+        });
+      }
       return { success: true };
     }
     throw new Error(`Unhandled fake D1 statement: ${sql}`);
@@ -154,6 +185,30 @@ class FakeR2 {
     return this.objects.get(key) ?? null;
   }
 
+  async put(key, value, options) {
+    const bytes = new Uint8Array(await new Response(value).arrayBuffer());
+    const etag = `etag-${key}`;
+    const object = {
+      size: bytes.byteLength,
+      etag,
+      httpEtag: `"${etag}"`,
+      httpMetadata: options.httpMetadata,
+      customMetadata: options.customMetadata,
+      bytes,
+    };
+    this.objects.set(key, object);
+    return object;
+  }
+
+  async get(key, options) {
+    const object = this.objects.get(key);
+    if (!object) return null;
+    const bytes = options?.range
+      ? object.bytes.slice(options.range.offset, options.range.offset + options.range.length)
+      : object.bytes;
+    return { ...object, body: new Response(bytes).body };
+  }
+
   async delete(keys) {
     const list = Array.isArray(keys) ? keys : [keys];
     this.deleted.push(...list);
@@ -177,6 +232,8 @@ function fixture(overrides = {}) {
         objectKey: "analysis/job_phone_001/failed.mp4",
         expectedContentType: "video/mp4",
         expectedSizeBytes: 12,
+        uploadTokenHash: "failed-token-hash",
+        uploadExpiresAt: "2026-07-17T12:15:00.000Z",
         capture: { source: "camera" },
       },
       reference: {
@@ -185,6 +242,8 @@ function fixture(overrides = {}) {
         objectKey: "analysis/job_phone_001/reference.mp4",
         expectedContentType: "video/mp4",
         expectedSizeBytes: 14,
+        uploadTokenHash: "reference-token-hash",
+        uploadExpiresAt: "2026-07-17T12:15:00.000Z",
         capture: { source: "library" },
       },
     },
@@ -199,6 +258,180 @@ test("schema bootstrap keeps every D1 statement isolated", () => {
   for (const statement of ANALYSIS_SCHEMA_STATEMENTS) {
     assert.equal(statement.trim().split(";").filter(Boolean).length, 1);
   }
+});
+
+function hostedCreatePayload() {
+  const motion = () => ({
+    status: "completed",
+    analyzerVersion: "browser-video-evidence-v1",
+    durationMs: 12_000,
+    sampleCount: 18,
+    sampledFrameSize: { width: 90, height: 160 },
+    brightness: { mean: 0.5, minimum: 0.4, maximum: 0.6 },
+    sharpness: { mean: 0.3, minimum: 0.2, maximum: 0.4 },
+    movementThreshold: 0.03,
+    motionTimeline: [
+      { timestampMs: 500, energy: null, state: "stall" },
+      { timestampMs: 2_000, energy: 0.08, state: "movement" },
+      { timestampMs: 9_000, energy: 0.09, state: "movement" },
+      { timestampMs: 11_500, energy: 0.01, state: "stall" },
+    ],
+    phases: [
+      { phaseId: "observed_stall_01", kind: "stall", startMs: 0, endMs: 2_000, meanMotionEnergy: 0.01 },
+      { phaseId: "observed_movement_01", kind: "movement", startMs: 2_000, endMs: 9_000, meanMotionEnergy: 0.08 },
+      { phaseId: "observed_stall_02", kind: "stall", startMs: 9_000, endMs: 12_000, meanMotionEnergy: 0.01 },
+    ],
+    keyMoments: { firstMovementMs: 2_000, peakMotionMs: 8_500, longestStall: { startMs: 9_000, endMs: 12_000 } },
+    limitations: ["Pixel motion is not pose tracking."],
+  });
+  const capture = (sizeBytes) => ({
+    captured_at: "2026-07-17T12:00:00.000Z",
+    source: "camera",
+    device: { form_factor: "phone", platform: "android" },
+    video: {
+      duration_ms: 12_000,
+      width_px: 1080,
+      height_px: 1920,
+      rotation_degrees: 0,
+      mime_type: "video/mp4",
+      size_bytes: sizeBytes,
+    },
+  });
+  return {
+    contract_version: "0.1.0",
+    client_request_id: "request_hosted_001",
+    attempts: {
+      failed: { attempt: "failed", asset_id: "asset_hosted_failed", capture: capture(12), client_motion: motion() },
+      reference: { attempt: "reference", asset_id: "asset_hosted_reference", capture: capture(14), client_motion: motion() },
+    },
+    consent: { analyze_video: true, retain_video: false },
+    locale: "en-US",
+    time_zone: "America/La_Paz",
+  };
+}
+
+test("hosted ingestion creates, streams, verifies, and exposes a durable grounded review", async () => {
+  const db = new FakeD1();
+  const uploads = new FakeR2();
+  const bindings = { DB: db, UPLOADS: uploads };
+  const persistence = new AnalysisPersistence(db, uploads);
+  const now = () => new Date("2026-07-17T12:00:00.000Z");
+  const issuedTokens = ["a".repeat(64), "b".repeat(64)];
+  let tokenIndex = 0;
+  const createdResponse = await handleHostedIngestionRequest(new Request("https://sendsei.example/api/analysis/jobs", {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": "request_hosted_001" },
+    body: JSON.stringify(hostedCreatePayload()),
+  }), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+    token: () => issuedTokens[tokenIndex++],
+  });
+  assert.equal(createdResponse.status, 201);
+  const created = await createdResponse.json();
+  assert.equal(created.state, "uploading");
+  assert.match(created.job_id, /^job_[a-f0-9]{32}$/);
+
+  const clipBytes = { failed: new Uint8Array(12), reference: new Uint8Array(14) };
+  const rejectedUpload = await handleHostedIngestionRequest(new Request(created.upload_targets.failed.upload_url, {
+    method: "PUT",
+    headers: { ...created.upload_targets.failed.headers, "x-sendsei-upload-token": "wrong-token" },
+    body: clipBytes.failed,
+  }), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+  });
+  assert.equal(rejectedUpload.status, 403);
+  assert.equal(uploads.objects.size, 0);
+
+  const receipts = {};
+  for (const attempt of ["failed", "reference"]) {
+    const target = created.upload_targets[attempt];
+    const response = await handleHostedIngestionRequest(new Request(target.upload_url, {
+      method: "PUT",
+      headers: target.headers,
+      body: clipBytes[attempt],
+    }), bindings, {
+      persistence,
+      validateCreate: validateCreateAnalysisRequest,
+      validateComplete: validateCompleteAnalysisUploadsRequest,
+      now,
+    });
+    assert.equal(response.status, 204);
+    receipts[attempt] = {
+      asset_id: target.asset_id,
+      size_bytes: clipBytes[attempt].byteLength,
+      etag: response.headers.get("etag"),
+    };
+  }
+
+  const completeResponse = await handleHostedIngestionRequest(new Request(
+    `https://sendsei.example/api/analysis/jobs/${created.job_id}/uploads-complete`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        contract_version: "0.1.0",
+        client_request_id: "request_hosted_001",
+        asset_ids: {
+          failed: created.upload_targets.failed.asset_id,
+          reference: created.upload_targets.reference.asset_id,
+        },
+        upload_receipts: receipts,
+      }),
+    },
+  ), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+  });
+  assert.equal(completeResponse.status, 200);
+  const completed = await completeResponse.json();
+  assert.equal(completed.state, "succeeded");
+  assert.equal(completed.progress.stage, "complete");
+
+  const statusResponse = await handleHostedIngestionRequest(new Request(
+    `https://sendsei.example/api/analysis/jobs/${created.job_id}`,
+  ), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+  });
+  assert.equal(statusResponse.status, 200);
+  assert.equal((await statusResponse.json()).progress.stage, "complete");
+
+  const resultResponse = await handleHostedIngestionRequest(new Request(
+    `https://sendsei.example/api/analysis/jobs/${created.job_id}/result`,
+  ), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+  });
+  assert.equal(resultResponse.status, 200);
+  const result = await resultResponse.json();
+  assert.equal(result.job_id, created.job_id);
+  assert.equal(result.evidence.pipeline_version, "phone-motion-v1");
+  assert.equal(result.evidence.route.holds.length, 0);
+
+  const rangeResponse = await handleHostedIngestionRequest(new Request(
+    `https://sendsei.example/api/analysis/jobs/${created.job_id}/videos/failed`,
+    { headers: { range: "bytes=2-5" } },
+  ), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+  });
+  assert.equal(rangeResponse.status, 206);
+  assert.equal(rangeResponse.headers.get("content-range"), "bytes 2-5/12");
+  assert.equal((await rangeResponse.arrayBuffer()).byteLength, 4);
 });
 
 test("job creation is idempotent by client request and persists two upload assets", async () => {

@@ -1,11 +1,22 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import {
+  validateCompleteAnalysisUploadsRequest,
+  validateCreateAnalysisRequest,
+} from "@sendsei/contracts";
+import {
+  handleHostedIngestionRequest,
+  type HostedIngestionBindings,
+  type HostedUploadsBucket,
+} from "../lib/persistence/hosted-ingestion";
+import type { D1DatabaseLike } from "../lib/persistence/analysis-persistence";
+import { AnalysisPersistence } from "../lib/persistence/analysis-persistence";
 
-interface Env {
-  ASSETS: Fetcher;
-  DB: D1Database;
-  UPLOADS: unknown;
+interface Env extends HostedIngestionBindings {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  DB: D1DatabaseLike;
+  UPLOADS: HostedUploadsBucket;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -39,6 +50,15 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
+    }
+
+    if (env.DB && env.UPLOADS) {
+      const ingestionResponse = await handleHostedIngestionRequest(request, env, {
+        persistence: new AnalysisPersistence(env.DB, env.UPLOADS),
+        validateCreate: validateCreateAnalysisRequest,
+        validateComplete: validateCompleteAnalysisUploadsRequest,
+      });
+      if (ingestionResponse) return ingestionResponse;
     }
 
     return handler.fetch(request, env, ctx);

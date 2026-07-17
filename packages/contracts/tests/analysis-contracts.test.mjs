@@ -24,6 +24,26 @@ const capture = {
   },
 };
 
+const clientMotion = {
+  status: "completed",
+  analyzerVersion: "browser-video-evidence-v1",
+  durationMs: 12_000,
+  sampleCount: 12,
+  sampledFrameSize: { width: 90, height: 160 },
+  brightness: { mean: 0.5, minimum: 0.4, maximum: 0.6 },
+  sharpness: { mean: 0.3, minimum: 0.2, maximum: 0.4 },
+  movementThreshold: 0.03,
+  motionTimeline: [
+    { timestampMs: 500, energy: null, state: "stall" },
+    { timestampMs: 2_000, energy: 0.08, state: "movement" },
+  ],
+  phases: [
+    { phaseId: "observed_movement_01", kind: "movement", startMs: 1_000, endMs: 9_000, meanMotionEnergy: 0.08 },
+  ],
+  keyMoments: { firstMovementMs: 1_000, peakMotionMs: 5_000, longestStall: null },
+  limitations: ["Pixel motion is not pose tracking."],
+};
+
 test("accepts a phone-first create-analysis request", () => {
   const validation = validateCreateAnalysisRequest({
     contract_version: "0.1.0",
@@ -44,8 +64,9 @@ test("accepts a phone-first create-analysis request", () => {
           rating: "good",
           warnings: [],
         },
+        client_motion: clientMotion,
       },
-      reference: { attempt: "reference", asset_id: "asset-reference", capture },
+      reference: { attempt: "reference", asset_id: "asset-reference", capture, client_motion: clientMotion },
     },
     consent: { analyze_video: true, retain_video: false },
     locale: "en-US",

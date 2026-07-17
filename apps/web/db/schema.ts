@@ -38,6 +38,8 @@ export const createAnalysisAssetsTable = `
     upload_state TEXT NOT NULL DEFAULT 'pending' CHECK (upload_state IN ('pending', 'verified', 'deleted')),
     expected_content_type TEXT NOT NULL,
     expected_size_bytes INTEGER NOT NULL CHECK (expected_size_bytes > 0),
+    upload_token_hash TEXT NOT NULL,
+    upload_expires_at TEXT NOT NULL,
     uploaded_size_bytes INTEGER,
     uploaded_etag TEXT,
     capture_json TEXT NOT NULL,
