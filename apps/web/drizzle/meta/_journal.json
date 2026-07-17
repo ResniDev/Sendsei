@@ -15,6 +15,13 @@
       "when": 1784307600000,
       "tag": "0001_hosted_upload_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1784311200000,
+      "tag": "0002_private_client_pose_evidence",
+      "breakpoints": true
     }
   ]
 }

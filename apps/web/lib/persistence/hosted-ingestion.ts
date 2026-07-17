@@ -1,6 +1,5 @@
 import type {
   AnalysisAttemptInput,
-  AttemptKind,
   CompleteAnalysisUploadsRequest,
   CompletedVideoEvidence,
   CreateAnalysisRequest,
@@ -8,6 +7,7 @@ import type {
 import { createMotionGroundedReview } from "../analysis/motion-review.ts";
 import type {
   D1DatabaseLike,
+  AttemptKind,
   PersistedJob,
   R2BucketLike,
 } from "./analysis-persistence";
@@ -58,6 +58,7 @@ export interface HostedIngestionServices {
     refreshUploadAuthorizations: import("./analysis-persistence").AnalysisPersistence["refreshUploadAuthorizations"];
     getJob: import("./analysis-persistence").AnalysisPersistence["getJob"];
     completeUploads: import("./analysis-persistence").AnalysisPersistence["completeUploads"];
+    loadPoseEvidence: import("./analysis-persistence").AnalysisPersistence["loadPoseEvidence"];
     markSucceededWithResult: import("./analysis-persistence").AnalysisPersistence["markSucceededWithResult"];
   };
   validateCreate(value: unknown): ValidationResult;
@@ -93,6 +94,19 @@ function token(): string {
 async function hashToken(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+}
+
+async function hashCanonicalJson(value: unknown): Promise<string> {
+  return hashToken(canonicalJson(value));
 }
 
 function tokensMatch(expected: string, actual: string): boolean {
@@ -172,6 +186,30 @@ async function handleCreate(
     }, 400);
   }
   const input = value as CreateAnalysisRequest;
+  const {
+    client_pose: failedPose,
+    ...failedAttemptWithoutPose
+  } = input.attempts.failed;
+  const {
+    client_pose: referencePose,
+    ...referenceAttemptWithoutPose
+  } = input.attempts.reference;
+  const requestWithoutPose: CreateAnalysisRequest = {
+    ...input,
+    attempts: {
+      failed: failedAttemptWithoutPose,
+      reference: referenceAttemptWithoutPose,
+    },
+  };
+  const requestHash = await hashCanonicalJson(input);
+  const poseEvidence = {
+    ...(failedPose ? {
+      failed: { evidence: failedPose, evidenceHash: await hashCanonicalJson(failedPose) },
+    } : {}),
+    ...(referencePose ? {
+      reference: { evidence: referencePose, evidenceHash: await hashCanonicalJson(referencePose) },
+    } : {}),
+  };
   const failedMotion = input.attempts.failed.client_motion;
   const referenceMotion = input.attempts.reference.client_motion;
   if (
@@ -215,7 +253,10 @@ async function handleCreate(
       retainVideo: input.consent.retain_video,
       locale: input.locale,
       timeZone: input.time_zone,
-      request: input,
+      request: requestWithoutPose,
+      requestHash,
+      poseEvidence,
+      evidenceDeleteAfter: retentionUntil,
       now: now.toISOString(),
       retentionUntil,
       assets: {
@@ -248,6 +289,13 @@ async function handleCreate(
       reference: { tokenHash: tokenHashes.reference, expiresAt: uploadExpiresAt },
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "analysis_idempotency_conflict") {
+      return errorResponse(
+        "idempotency_conflict",
+        "This request ID was already used with different clip or pose evidence.",
+        409,
+      );
+    }
     if (error instanceof Error && error.message === "analysis_uploads_already_finalized") {
       return errorResponse("uploads_already_finalized", "This request has already finished uploading.", 409);
     }
@@ -379,6 +427,11 @@ async function handleComplete(
     }, now.toISOString());
     const createInput = JSON.parse(completed.job.request_json) as CreateAnalysisRequest;
     const attempts = createInput.attempts as Record<AttemptKind, AnalysisAttemptInput & { client_motion: CompletedVideoEvidence }>;
+    const poseEvidence = await store.loadPoseEvidence(jobId);
+    for (const attempt of ["failed", "reference"] as const) {
+      const pose = poseEvidence[attempt]?.evidence as AnalysisAttemptInput["client_pose"] | undefined;
+      if (pose) attempts[attempt].client_pose = pose;
+    }
     if (attempts.failed.client_motion?.status !== "completed" || attempts.reference.client_motion?.status !== "completed") {
       throw new Error("analysis_phone_evidence_missing");
     }

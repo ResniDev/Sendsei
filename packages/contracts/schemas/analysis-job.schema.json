@@ -57,6 +57,116 @@
       },
       "additionalProperties": false
     },
+    "videoEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "analyzerVersion", "durationMs", "sampleCount", "sampledFrameSize", "brightness", "sharpness", "movementThreshold", "motionTimeline", "phases", "keyMoments", "limitations"],
+          "properties": {
+            "status": { "const": "completed" },
+            "analyzerVersion": { "const": "browser-video-evidence-v1" },
+            "durationMs": { "type": "integer", "minimum": 1 },
+            "sampleCount": { "type": "integer", "minimum": 1 },
+            "sampledFrameSize": { "type": "object", "required": ["width", "height"], "properties": { "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 } }, "additionalProperties": false },
+            "brightness": { "$ref": "#/$defs/signalRange" },
+            "sharpness": { "$ref": "#/$defs/signalRange" },
+            "movementThreshold": { "type": "number", "minimum": 0 },
+            "motionTimeline": { "type": "array", "items": { "type": "object", "required": ["timestampMs", "energy", "state"], "properties": { "timestampMs": { "type": "integer", "minimum": 0 }, "energy": { "type": ["number", "null"], "minimum": 0 }, "state": { "enum": ["movement", "stall"] } }, "additionalProperties": false } },
+            "phases": { "type": "array", "items": { "type": "object", "required": ["phaseId", "kind", "startMs", "endMs", "meanMotionEnergy"], "properties": { "phaseId": { "type": "string", "minLength": 1 }, "kind": { "enum": ["movement", "stall"] }, "startMs": { "type": "integer", "minimum": 0 }, "endMs": { "type": "integer", "minimum": 1 }, "meanMotionEnergy": { "type": "number", "minimum": 0 } }, "additionalProperties": false } },
+            "keyMoments": { "type": "object", "required": ["firstMovementMs", "peakMotionMs", "longestStall"], "properties": { "firstMovementMs": { "type": ["integer", "null"], "minimum": 0 }, "peakMotionMs": { "type": ["integer", "null"], "minimum": 0 }, "longestStall": { "oneOf": [{ "type": "null" }, { "type": "object", "required": ["startMs", "endMs"], "properties": { "startMs": { "type": "integer", "minimum": 0 }, "endMs": { "type": "integer", "minimum": 1 } }, "additionalProperties": false }] } }, "additionalProperties": false },
+            "limitations": { "$ref": "#/$defs/limitations" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "analyzerVersion", "durationMs", "limitations", "abstention"],
+          "properties": {
+            "status": { "const": "abstained" },
+            "analyzerVersion": { "const": "browser-video-evidence-v1" },
+            "durationMs": { "type": ["integer", "null"], "minimum": 1 },
+            "limitations": { "$ref": "#/$defs/limitations" },
+            "abstention": { "type": "object", "required": ["code", "message", "retryable"], "properties": { "code": { "enum": ["analysis_aborted", "media_decode_failed", "metadata_unavailable", "canvas_unavailable", "insufficient_frames"] }, "message": { "type": "string", "minLength": 1 }, "retryable": { "type": "boolean" } }, "additionalProperties": false }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "signalRange": {
+      "type": "object",
+      "required": ["mean", "minimum", "maximum"],
+      "properties": { "mean": { "type": "number", "minimum": 0 }, "minimum": { "type": "number", "minimum": 0 }, "maximum": { "type": "number", "minimum": 0 } },
+      "additionalProperties": false
+    },
+    "limitations": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
+    "poseEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "analyzer_version", "model", "coordinate_space", "source_size", "duration_ms", "requested_sample_count", "usable_frame_count", "coverage", "landmark_names", "frames", "limitations"],
+          "properties": {
+            "status": { "const": "completed" },
+            "analyzer_version": { "const": "mediapipe-pose-lite-v1" },
+            "model": { "const": "pose_landmarker_lite_float16" },
+            "coordinate_space": { "const": "normalized_display_upright" },
+            "source_size": { "type": "object", "required": ["width_px", "height_px"], "properties": { "width_px": { "type": "integer", "minimum": 1 }, "height_px": { "type": "integer", "minimum": 1 } }, "additionalProperties": false },
+            "duration_ms": { "type": "integer", "minimum": 1 },
+            "requested_sample_count": { "type": "integer", "minimum": 6, "maximum": 24 },
+            "usable_frame_count": { "type": "integer", "minimum": 6, "maximum": 24 },
+            "coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+            "landmark_names": { "const": ["nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index"] },
+            "frames": {
+              "type": "array",
+              "minItems": 6,
+              "maxItems": 24,
+              "items": {
+                "type": "object",
+                "required": ["time_ms", "points"],
+                "properties": {
+                  "time_ms": { "type": "integer", "minimum": 0 },
+                  "points": {
+                    "type": "array",
+                    "minItems": 17,
+                    "maxItems": 17,
+                    "items": {
+                      "oneOf": [
+                        { "type": "null" },
+                        {
+                          "type": "array",
+                          "minItems": 3,
+                          "maxItems": 3,
+                          "prefixItems": [
+                            { "type": "number", "minimum": -0.5, "maximum": 1.5 },
+                            { "type": "number", "minimum": -0.5, "maximum": 1.5 },
+                            { "type": "number", "minimum": 0, "maximum": 1 }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "limitations": { "$ref": "#/$defs/limitations" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "analyzer_version", "model", "duration_ms", "limitations", "abstention"],
+          "properties": {
+            "status": { "const": "abstained" },
+            "analyzer_version": { "const": "mediapipe-pose-lite-v1" },
+            "model": { "const": "pose_landmarker_lite_float16" },
+            "duration_ms": { "type": ["integer", "null"], "minimum": 1 },
+            "limitations": { "$ref": "#/$defs/limitations" },
+            "abstention": { "type": "object", "required": ["code", "message", "retryable"], "properties": { "code": { "enum": ["analysis_aborted", "media_decode_failed", "metadata_unavailable", "model_unavailable", "runtime_unavailable", "insufficient_pose"] }, "message": { "type": "string", "minLength": 1 }, "retryable": { "type": "boolean" } }, "additionalProperties": false }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "attemptInput": {
       "type": "object",
       "required": ["attempt", "asset_id", "capture"],
@@ -64,7 +174,9 @@
         "attempt": { "$ref": "#/$defs/attemptKind" },
         "asset_id": { "type": "string", "minLength": 1 },
         "capture": { "$ref": "#/$defs/captureMetadata" },
-        "client_quality": { "$ref": "#/$defs/captureQualityReport" }
+        "client_quality": { "$ref": "#/$defs/captureQualityReport" },
+        "client_motion": { "$ref": "#/$defs/videoEvidence" },
+        "client_pose": { "$ref": "#/$defs/poseEvidence" }
       },
       "additionalProperties": false
     },

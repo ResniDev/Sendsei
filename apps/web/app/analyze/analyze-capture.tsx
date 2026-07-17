@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
-import type { CaptureQualityReport, OnDeviceVideoEvidence } from "@sendsei/contracts";
+import type { CaptureQualityReport, OnDevicePoseEvidence, OnDeviceVideoEvidence } from "@sendsei/contracts";
 import { analyzeVideoQuality } from "@/lib/capture/quality-analyzer";
 import { analyzeBrowserVideoEvidence } from "@/lib/analysis/browser-video-evidence";
+import { analyzeBrowserPose } from "@/lib/analysis/browser-pose-landmarker";
 import { createAnalysisJob, type ClipUploadMetadata } from "./analysis-client";
 import { CameraSetupCheck } from "./camera-setup-check";
 import styles from "./analyze.module.css";
@@ -22,6 +23,7 @@ type Clip = {
   warnings: string[];
   quality: CaptureQualityReport | null;
   motion: OnDeviceVideoEvidence | null;
+  pose: OnDevicePoseEvidence | null;
   saved: boolean;
 };
 
@@ -133,24 +135,35 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
 
   let quality: CaptureQualityReport | null = null;
   let motion: OnDeviceVideoEvidence | null = null;
+  let pose: OnDevicePoseEvidence | null = null;
   if (errors.length === 0) {
-    const [qualityResult, motionResult] = await Promise.allSettled([
-      analyzeVideoQuality(previewUrl),
-      analyzeBrowserVideoEvidence(file),
-    ]);
-    if (qualityResult.status === "fulfilled") {
-      quality = qualityResult.value;
+    try {
+      quality = await analyzeVideoQuality(previewUrl);
       warnings.push(...quality.warnings);
-    } else {
+    } catch {
       warnings.push("This phone could not finish the light and detail check. Keep the wall bright and the phone fixed.");
     }
-    if (motionResult.status === "fulfilled") motion = motionResult.value;
+    try {
+      motion = await analyzeBrowserVideoEvidence(file);
+    } catch {
+      // The abstention below gives the user one consistent recovery path.
+    }
     if (!motion || motion.status === "abstained") {
       errors.push(motion?.abstention.message || "This phone could not decode movement evidence from the clip. Export it as MP4 and try again.");
     }
+    if (motion?.status === "completed") {
+      try {
+        pose = await analyzeBrowserPose(file);
+      } catch {
+        // Pose is optional evidence; movement timing can still produce a useful comparison.
+      }
+      if (!pose || pose.status === "abstained") {
+        warnings.push(pose?.abstention.message || "Body position could not be read reliably. The review will use movement timing instead.");
+      }
+    }
   }
 
-  return { file, source, duration, width, height, previewUrl, errors, warnings, quality, motion };
+  return { file, source, duration, width, height, previewUrl, errors, warnings, quality, motion, pose };
 }
 
 function fileFingerprint(file: File) {
@@ -171,6 +184,7 @@ function ClipCard({
   description,
   clip,
   busy,
+  disabled,
   onFile,
   onRemove,
 }: {
@@ -179,6 +193,7 @@ function ClipCard({
   description: string;
   clip: Clip | null;
   busy: boolean;
+  disabled: boolean;
   onFile: (slot: Slot, file: File, source: Clip["source"]) => void;
   onRemove: (slot: Slot) => void;
 }) {
@@ -212,7 +227,7 @@ function ClipCard({
               <strong>{clip.file.name}</strong>
               <span>{formatDuration(clip.duration)} / {formatBytes(clip.file.size)}</span>
             </div>
-            <button type="button" onClick={() => onRemove(slot)} className={styles.textButton}>Remove</button>
+            <button type="button" onClick={() => onRemove(slot)} className={styles.textButton} disabled={disabled}>Remove</button>
           </div>
           {clip.errors.length > 0 && <ul className={styles.errorList} role="alert">{clip.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
           {clip.warnings.length > 0 && <ul className={styles.warningList}>{clip.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
@@ -230,6 +245,13 @@ function ClipCard({
               <span><b>{clip.motion.phases.filter((phase) => phase.kind === "stall").length}</b> still windows</span>
             </div>
           )}
+          {clip.pose?.status === "completed" && (
+            <div className={styles.qualitySummary}>
+              <span><b>{clip.pose.usable_frame_count}</b> pose frames</span>
+              <span><b>{Math.round(clip.pose.coverage * 100)}%</b> visible joints</span>
+              <span><b>2D</b> body shape</span>
+            </div>
+          )}
           <p className={styles.saveState}>{clip.saved ? "File details saved locally; the video stays only in this open page" : "The video stays only while this page remains open"}</p>
         </div>
       ) : (
@@ -239,10 +261,10 @@ function ClipCard({
       )}
 
       <div className={styles.clipActions}>
-        <button type="button" className={styles.recordButton} onClick={() => cameraRef.current?.click()} disabled={busy}>
+        <button type="button" className={styles.recordButton} onClick={() => cameraRef.current?.click()} disabled={disabled}>
           {clip ? "Record again" : "Record with rear camera"}
         </button>
-        <button type="button" className={styles.chooseButton} onClick={() => libraryRef.current?.click()} disabled={busy}>
+        <button type="button" className={styles.chooseButton} onClick={() => libraryRef.current?.click()} disabled={disabled}>
           {clip ? "Choose another" : "Choose from phone"}
         </button>
       </div>
@@ -255,7 +277,7 @@ function ClipCard({
 export function AnalyzeCapture() {
   const [failed, setFailed] = useState<Clip | null>(null);
   const [reference, setReference] = useState<Clip | null>(null);
-  const [busySlot, setBusySlot] = useState<Slot | null>(null);
+  const [pendingInspections, setPendingInspections] = useState<Record<Slot, number>>({ failed: 0, reference: 0 });
   const [restoring, setRestoring] = useState(true);
   const [analysisStage, setAnalysisStage] = useState<"idle" | "creating" | "uploading" | "finalizing" | "error">("idle");
   const [uploadPercent, setUploadPercent] = useState(0);
@@ -264,6 +286,8 @@ export function AnalyzeCapture() {
   const [expectedDrafts, setExpectedDrafts] = useState<StoredClip[]>([]);
   const [draftMessage, setDraftMessage] = useState("Videos stay in memory only until analysis starts.");
   const clipsRef = useRef<{ failed: Clip | null; reference: Clip | null }>({ failed: null, reference: null });
+  const inspectionQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const transferActiveRef = useRef(false);
 
   useEffect(() => {
     clipsRef.current = { failed, reference };
@@ -272,8 +296,14 @@ export function AnalyzeCapture() {
   useEffect(() => {
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
+    const guardActiveTransfer = (event: BeforeUnloadEvent) => {
+      if (!transferActiveRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("beforeunload", guardActiveTransfer);
 
     let mounted = true;
     queueMicrotask(() => {
@@ -289,6 +319,7 @@ export function AnalyzeCapture() {
       mounted = false;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("beforeunload", guardActiveTransfer);
       const current = clipsRef.current;
       if (current.failed) URL.revokeObjectURL(current.failed.previewUrl);
       if (current.reference) URL.revokeObjectURL(current.reference.previewUrl);
@@ -296,34 +327,48 @@ export function AnalyzeCapture() {
   }, []);
 
   const setSlot = (slot: Slot, next: Clip | null) => {
-    const current = slot === "failed" ? failed : reference;
+    const current = clipsRef.current[slot];
     if (current && current.previewUrl !== next?.previewUrl) URL.revokeObjectURL(current.previewUrl);
+    clipsRef.current = { ...clipsRef.current, [slot]: next };
     if (slot === "failed") setFailed(next);
     else setReference(next);
   };
 
   const handleFile = async (slot: Slot, file: File, source: Clip["source"]) => {
-    setBusySlot(slot);
-    const inspected = await inspectClip(file, source);
-    const expected = expectedDrafts.find((draft) => draft.slot === slot);
-    if (expected && draftFingerprint(expected) !== fileFingerprint(file)) {
-      inspected.warnings.push(`This is not the saved ${slot === "failed" ? "attempt" : "reference"} (${expected.name}). It will replace those draft details.`);
+    if (transferActiveRef.current) return;
+    setAnalysisError("");
+    setPendingInspections((current) => ({ ...current, [slot]: current[slot] + 1 }));
+    const inspection = inspectionQueueRef.current.catch(() => undefined).then(async () => {
+      const inspected = await inspectClip(file, source);
+      const expected = readDrafts().find((draft) => draft.slot === slot);
+      if (expected && draftFingerprint(expected) !== fileFingerprint(file)) {
+        inspected.warnings.push(`This is not the saved ${slot === "failed" ? "attempt" : "reference"} (${expected.name}). It will replace those draft details.`);
+      }
+      const saved = inspected.errors.length === 0 ? storeDraft(slot, file) : false;
+      if (inspected.errors.length) deleteDraft(slot);
+      setSlot(slot, { ...inspected, saved });
+      setExpectedDrafts(readDrafts());
+      setDraftMessage(saved ? "Only file details were saved. If this tab closes, reselect the same videos to resume." : "This clip is available for this open page only.");
+    });
+    inspectionQueueRef.current = inspection.then(() => undefined, () => undefined);
+    try {
+      await inspection;
+    } catch {
+      setAnalysisError("This phone could not finish reading that clip. Choose it again or export it as MP4.");
+    } finally {
+      setPendingInspections((current) => ({ ...current, [slot]: Math.max(0, current[slot] - 1) }));
     }
-    const saved = inspected.errors.length === 0 ? storeDraft(slot, file) : false;
-    if (inspected.errors.length) deleteDraft(slot);
-    setSlot(slot, { ...inspected, saved });
-    setExpectedDrafts(readDrafts());
-    setDraftMessage(saved ? "Only file details were saved. If this tab closes, reselect the same videos to resume." : "This clip is available for this open page only.");
-    setBusySlot(null);
   };
 
   const handleRemove = (slot: Slot) => {
+    if (transferActiveRef.current) return;
     setSlot(slot, null);
     deleteDraft(slot);
     setExpectedDrafts(readDrafts());
   };
 
   const handleClear = async () => {
+    if (transferActiveRef.current) return;
     setSlot("failed", null);
     setSlot("reference", null);
     deleteDraft();
@@ -334,10 +379,12 @@ export function AnalyzeCapture() {
   };
 
   const duplicate = Boolean(failed && reference && clipFingerprint(failed) === clipFingerprint(reference));
-  const ready = Boolean(failed && reference && !failed.errors.length && !reference.errors.length && !duplicate && !busySlot);
+  const inspecting = pendingInspections.failed + pendingInspections.reference > 0;
+  const ready = Boolean(failed && reference && !failed.errors.length && !reference.errors.length && !duplicate && !inspecting);
 
   const startAnalysis = async () => {
-    if (!failed || !reference || !ready) return;
+    if (!failed || !reference || !ready || transferActiveRef.current) return;
+    transferActiveRef.current = true;
     setAnalysisError("");
     setUploadPercent(0);
 
@@ -361,8 +408,8 @@ export function AnalyzeCapture() {
     try {
       if (!failed.motion || !reference.motion) throw new Error("Movement evidence is missing. Reselect both clips so this phone can analyze them.");
       const job = await createAnalysisJob(sessionId, {
-        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality, motion: failed.motion },
-        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion },
+        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality, motion: failed.motion, pose: failed.pose },
+        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion, pose: reference.pose },
       }, (stage, percent) => {
         setAnalysisStage(stage);
         if (typeof percent === "number") setUploadPercent(percent);
@@ -390,8 +437,10 @@ export function AnalyzeCapture() {
         createdAt: new Date().toISOString(),
       }));
       localStorage.removeItem(PENDING_JOB_KEY);
+      transferActiveRef.current = false;
       window.location.assign(`/analyze/status?job_id=${encodeURIComponent(job.job_id)}`);
     } catch (error) {
+      transferActiveRef.current = false;
       setAnalysisStage("error");
       setAnalysisError(error instanceof Error ? error.message : "Analysis could not start. Your draft is still safe on this device.");
     }
@@ -411,7 +460,7 @@ export function AnalyzeCapture() {
   return (
     <main className={styles.page}>
       <header className={styles.header}>
-        <Link className={styles.brand} href="/" aria-label="Sendsei home"><span>S</span> Sendsei</Link>
+        <Link className={styles.brand} href="/" aria-label="Sendsei home" aria-disabled={starting} onClick={(event) => { if (transferActiveRef.current) event.preventDefault(); }}><span>S</span> Sendsei</Link>
         <div className={styles.connection}><i data-online={online} />{online ? "Online" : "Offline draft"}</div>
       </header>
 
@@ -437,13 +486,14 @@ export function AnalyzeCapture() {
 
         <CameraSetupCheck />
 
-        <div className={styles.clipStack} aria-busy={restoring}>
+        <div className={styles.clipStack} aria-busy={restoring || inspecting}>
           {restoring && <p className={styles.restoring}>Checking this phone for saved file details...</p>}
+          {inspecting && <p className={styles.restoring} role="status">Reading visible movement and body position one clip at a time. Keep this page open for a moment.</p>}
           {!restoring && expectedDrafts.length > 0 && !failed && !reference && (
             <p className={styles.restoring}>Resume safely by reselecting: {expectedDrafts.map((draft) => draft.name).join(" and ")}.</p>
           )}
-          <ClipCard slot="failed" title="Your attempt" description="The attempt you want to understand" clip={failed} busy={busySlot === "failed"} onFile={handleFile} onRemove={handleRemove} />
-          <ClipCard slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={busySlot === "reference"} onFile={handleFile} onRemove={handleRemove} />
+          <ClipCard slot="failed" title="Your attempt" description="The attempt you want to understand" clip={failed} busy={pendingInspections.failed > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />
+          <ClipCard slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={pendingInspections.reference > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />
         </div>
 
         {duplicate && <p className={styles.duplicateWarning} role="alert">These appear to be the same file. Choose a different reference send.</p>}
@@ -457,7 +507,7 @@ export function AnalyzeCapture() {
 
         <section className={styles.privacyNote}>
           <div><strong>Private local draft</strong><p>{draftMessage}</p></div>
-          {(failed || reference) && <button type="button" onClick={handleClear}>Clear both clips</button>}
+          {(failed || reference) && <button type="button" onClick={handleClear} disabled={inspecting || starting}>Clear both clips</button>}
         </section>
       </div>
 

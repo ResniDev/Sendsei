@@ -49,6 +49,40 @@ function attempt(kind, evidence) {
   };
 }
 
+const poseNames = [
+  "nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+  "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", "right_knee",
+  "left_ankle", "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index",
+];
+
+function pose(elbowX) {
+  const coordinates = {
+    nose: [0.5, 0.15], left_shoulder: [0.42, 0.28], right_shoulder: [0.58, 0.28],
+    left_elbow: [elbowX, 0.42], right_elbow: [0.66, 0.42], left_wrist: [0.28, 0.55], right_wrist: [0.72, 0.55],
+    left_hip: [0.45, 0.55], right_hip: [0.55, 0.55], left_knee: [0.43, 0.73], right_knee: [0.57, 0.73],
+    left_ankle: [0.4, 0.9], right_ankle: [0.6, 0.9], left_heel: [0.39, 0.91], right_heel: [0.59, 0.91],
+    left_foot_index: [0.42, 0.93], right_foot_index: [0.62, 0.93],
+  };
+  const frames = Array.from({ length: 18 }, (_, index) => ({
+    time_ms: 600 + index * 600,
+    points: poseNames.map((name) => [...coordinates[name], 0.92]),
+  }));
+  return {
+    status: "completed",
+    analyzer_version: "mediapipe-pose-lite-v1",
+    model: "pose_landmarker_lite_float16",
+    coordinate_space: "normalized_display_upright",
+    source_size: { width_px: 1080, height_px: 1920 },
+    duration_ms: 12_000,
+    requested_sample_count: 18,
+    usable_frame_count: 18,
+    coverage: 1,
+    landmark_names: poseNames,
+    frames,
+    limitations: ["2D phone pose only."],
+  };
+}
+
 test("builds an honest grounded review from real phone motion signals", () => {
   const output = createMotionGroundedReview("job_motion_001", {
     failed: attempt("failed", motion(12_000, 2_000, 9_000, 0.08)),
@@ -60,5 +94,42 @@ test("builds an honest grounded review from real phone motion signals", () => {
   assert.equal(output.evidence.route.holds.length, 0);
   assert.equal(output.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length, 0);
   assert.match(output.review.first_divergence.inference, /cannot establish/i);
-  assert(output.review.limitations.some((item) => item.includes("does not yet identify body joints")));
+  assert(output.review.limitations.some((item) => item.includes("Pose evidence was unavailable")));
+});
+
+test("falls back safely when phone pose analysis abstains", () => {
+  const failed = attempt("failed", motion(12_000, 2_000, 9_000, 0.08));
+  failed.client_pose = {
+    status: "abstained",
+    analyzer_version: "mediapipe-pose-lite-v1",
+    model: "pose_landmarker_lite_float16",
+    duration_ms: 12_000,
+    limitations: ["The climber was occluded."],
+    abstention: { code: "insufficient_pose", message: "Too few joints were visible.", retryable: false },
+  };
+  const output = createMotionGroundedReview("job_pose_abstained", {
+    failed,
+    reference: attempt("reference", motion(11_000, 2_000, 8_000, 0.06)),
+  }, "https://sendsei.example", "2026-07-17T12:05:00.000Z");
+
+  assert.equal(output.evidence.pipeline_version, "phone-motion-v1");
+  assert.equal(validateGroundedReviewOutput(output).valid, true);
+});
+
+test("grounds pose, candidate hold zones, and 2D biomechanics without confirming contact", () => {
+  const failed = attempt("failed", motion(12_000, 2_000, 9_000, 0.08));
+  const reference = attempt("reference", motion(12_000, 2_000, 9_000, 0.06));
+  failed.client_pose = pose(0.34);
+  reference.client_pose = pose(0.38);
+  const output = createMotionGroundedReview("job_pose_001", { failed, reference }, "https://sendsei.example", "2026-07-17T12:05:00.000Z");
+
+  assert.equal(validateGroundedReviewOutput(output).valid, true);
+  assert.equal(output.evidence.pipeline_version, "phone-pose-motion-v1");
+  assert(output.evidence.route.holds.length > 0);
+  assert(output.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length > 0);
+  assert(output.evidence.attempts.failed.phases.flatMap((phase) => phase.metrics).some((item) => item.unit === "degrees"));
+  const contacts = Object.values(output.evidence.attempts).flatMap((attemptValue) => attemptValue.phases.flatMap((phase) => phase.contacts));
+  assert(contacts.length > 0);
+  assert(contacts.every((contact) => contact.status !== "confirmed"));
+  assert.match(output.review.first_divergence.inference, /2D pose cannot establish hold contact/i);
 });

@@ -2,35 +2,52 @@ import type {
   AnalysisAttemptInput,
   AttemptKind,
   CompletedVideoEvidence,
+  GroundedReviewOutput,
+  OnDevicePoseEvidence,
+} from "../../../../packages/contracts/src/analysis.ts";
+import type {
   CvEvidence,
   EvidenceQuality,
-  GroundedReviewOutput,
+  Hold,
+  LandmarkFrame,
   Metric,
   Phase,
   Review,
-} from "../../../../packages/contracts/src/analysis.ts";
+} from "../../../../packages/contracts/src/index.ts";
 import { validateGroundedReviewOutput } from "../../../../packages/contracts/src/analysis.ts";
+import {
+  bodyCenters,
+  jointAngleDegrees,
+  reachAndSpan,
+  stationaryEndpointContactZones,
+  type ContactZoneCandidate,
+} from "./pose-biomechanics.ts";
+import { poseLandmarkMap, type PoseEvidenceFrame } from "./pose-evidence.ts";
 
-type CompletedAttempt = AnalysisAttemptInput & { client_motion: CompletedVideoEvidence };
+type CompletedAttempt = AnalysisAttemptInput & {
+  client_motion: CompletedVideoEvidence;
+  client_pose?: OnDevicePoseEvidence;
+};
 
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, value));
-
-function average(values: number[]): number {
-  return values.length ? values.reduce((total, value) => total + value, 0) / values.length : 0;
-}
-
-function rounded(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000;
-}
+const rounded = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
+const average = (values: number[]) => values.length
+  ? values.reduce((total, value) => total + value, 0) / values.length
+  : 0;
 
 function metric(id: string, label: string, value: number, unit: Metric["unit"], description: string): Metric {
-  return { id, label, value, unit, description };
+  return { id, label, value: rounded(value), unit, description };
+}
+
+function completedPose(attempt: CompletedAttempt) {
+  return attempt.client_pose?.status === "completed" ? attempt.client_pose : null;
 }
 
 function evidenceQuality(attempt: CompletedAttempt): EvidenceQuality {
-  const quality = attempt.client_quality;
-  if (attempt.client_motion.sampleCount < 12 || quality?.rating === "poor") return "low";
+  const pose = completedPose(attempt);
+  if (!pose || pose.usable_frame_count < 8 || pose.coverage < 0.45) return "low";
+  if (attempt.client_motion.sampleCount < 12 || attempt.client_quality?.rating === "poor") return "low";
   return "medium";
 }
 
@@ -41,11 +58,9 @@ function attemptFacts(attempt: CompletedAttempt) {
   const lastMovement = movement.at(-1)?.endMs ?? Math.round(motion.durationMs * 0.75);
   const mainStart = clamp(firstMovement, 1, Math.max(1, motion.durationMs - 2));
   const mainEnd = clamp(lastMovement, mainStart + 1, Math.max(mainStart + 1, motion.durationMs - 1));
-  const meanMotion = rounded(average(
-    motion.motionTimeline
-      .map((point) => point.energy)
-      .filter((energy): energy is number => energy !== null),
-  ));
+  const meanMotion = rounded(average(motion.motionTimeline
+    .map((point) => point.energy)
+    .filter((energy): energy is number => energy !== null)));
   const longestStallMs = motion.keyMoments.longestStall
     ? motion.keyMoments.longestStall.endMs - motion.keyMoments.longestStall.startMs
     : 0;
@@ -60,76 +75,228 @@ function attemptFacts(attempt: CompletedAttempt) {
   };
 }
 
-function attemptPhases(kind: AttemptKind, attempt: CompletedAttempt): Phase[] {
+function poseFrames(attempt: CompletedAttempt, startMs: number, endMs: number): PoseEvidenceFrame[] {
+  return completedPose(attempt)?.frames.filter((frame) => frame.time_ms >= startMs && frame.time_ms <= endMs) ?? [];
+}
+
+function landmarkFrame(frame: PoseEvidenceFrame): LandmarkFrame {
+  const raw = poseLandmarkMap(frame);
+  const points: LandmarkFrame["points"] = Object.fromEntries(
+    Object.entries(raw).map(([name, point]) => [name, {
+      x: point!.x,
+      y: point!.y,
+      visibility: point!.visibility,
+    }]),
+  );
+  const midpoint = (left: keyof typeof raw, right: keyof typeof raw) => {
+    const first = raw[left];
+    const second = raw[right];
+    return first && second ? {
+      x: rounded((first.x + second.x) / 2),
+      y: rounded((first.y + second.y) / 2),
+      visibility: rounded(Math.min(first.visibility, second.visibility)),
+    } : undefined;
+  };
+  if (raw.nose) points.head = points.nose;
+  if (raw.left_wrist) points.left_hand = points.left_wrist;
+  if (raw.right_wrist) points.right_hand = points.right_wrist;
+  if (raw.left_foot_index ?? raw.left_ankle) points.left_foot = points.left_foot_index ?? points.left_ankle;
+  if (raw.right_foot_index ?? raw.right_ankle) points.right_foot = points.right_foot_index ?? points.right_ankle;
+  const hip = midpoint("left_hip", "right_hip");
+  if (hip) points.hip = hip;
+  return { time_ms: frame.time_ms, points };
+}
+
+type MetricSpec = { suffix: string; label: string; value: number; unit: Metric["unit"]; description: string };
+
+function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
+  const angles = {
+    "LEFT-ELBOW": [] as number[],
+    "RIGHT-ELBOW": [] as number[],
+    "LEFT-KNEE": [] as number[],
+    "RIGHT-KNEE": [] as number[],
+  };
+  const hipXs: number[] = [];
+  const wristRatios: number[] = [];
+  for (const frame of frames) {
+    const points = poseLandmarkMap(frame);
+    const leftElbow = jointAngleDegrees(points.left_shoulder, points.left_elbow, points.left_wrist);
+    const rightElbow = jointAngleDegrees(points.right_shoulder, points.right_elbow, points.right_wrist);
+    const leftKnee = jointAngleDegrees(points.left_hip, points.left_knee, points.left_ankle);
+    const rightKnee = jointAngleDegrees(points.right_hip, points.right_knee, points.right_ankle);
+    if (leftElbow !== null) angles["LEFT-ELBOW"].push(leftElbow);
+    if (rightElbow !== null) angles["RIGHT-ELBOW"].push(rightElbow);
+    if (leftKnee !== null) angles["LEFT-KNEE"].push(leftKnee);
+    if (rightKnee !== null) angles["RIGHT-KNEE"].push(rightKnee);
+    const hip = bodyCenters(points).hipCenter;
+    if (hip) hipXs.push(hip.x);
+    const ratio = reachAndSpan(points).wristSpanToTorso;
+    if (ratio !== null) wristRatios.push(ratio);
+  }
+  const specs: MetricSpec[] = [];
+  const angleLabels: Record<keyof typeof angles, string> = {
+    "LEFT-ELBOW": "Mean left elbow angle",
+    "RIGHT-ELBOW": "Mean right elbow angle",
+    "LEFT-KNEE": "Mean left knee angle",
+    "RIGHT-KNEE": "Mean right knee angle",
+  };
+  for (const [suffix, values] of Object.entries(angles) as [keyof typeof angles, number[]][]) {
+    if (values.length >= 2) specs.push({
+      suffix,
+      label: angleLabels[suffix],
+      value: average(values),
+      unit: "degrees",
+      description: "Mean visible 2D joint angle across sampled pose frames; it is not a 3D load or force measurement.",
+    });
+  }
+  if (hipXs.length >= 2) specs.push({
+    suffix: "HIP-TRAVEL",
+    label: "Lateral hip travel",
+    value: Math.max(...hipXs) - Math.min(...hipXs),
+    unit: "normalized",
+    description: "Horizontal image-plane range of the visible hip center, normalized to video width.",
+  });
+  if (wristRatios.length >= 2) specs.push({
+    suffix: "WRIST-SPAN",
+    label: "Wrist span / torso",
+    value: average(wristRatios),
+    unit: "ratio",
+    description: "Visible wrist span divided by shoulder-to-hip distance in the 2D image.",
+  });
+  return specs;
+}
+
+const limbForEndpoint: Record<ContactZoneCandidate["endpoint"], "left_hand" | "right_hand" | "left_foot" | "right_foot"> = {
+  left_wrist: "left_hand",
+  right_wrist: "right_hand",
+  left_heel: "left_foot",
+  right_heel: "right_foot",
+  left_foot_index: "left_foot",
+  right_foot_index: "right_foot",
+};
+
+function holdId(kind: AttemptKind, zone: ContactZoneCandidate) {
+  return `H-${kind === "failed" ? "F" : "R"}-${zone.zoneId}`;
+}
+
+function holdsFor(kind: AttemptKind, zones: ContactZoneCandidate[]): Hold[] {
+  return zones.map((zone) => {
+    const radius = clamp(Math.max(zone.radius * 1.75, 0.014), 0.014, 0.045);
+    const x = zone.center.x;
+    const y = zone.center.y;
+    return {
+      id: holdId(kind, zone),
+      label: `${kind === "failed" ? "Attempt" : "Reference"} ${limbForEndpoint[zone.endpoint].replace("_", " ")} ${zone.label} zone`,
+      polygon: [
+        [clamp(x - radius, 0, 1), clamp(y - radius, 0, 1)],
+        [clamp(x + radius, 0, 1), clamp(y - radius, 0, 1)],
+        [clamp(x + radius, 0, 1), clamp(y + radius, 0, 1)],
+        [clamp(x - radius, 0, 1), clamp(y + radius, 0, 1)],
+      ],
+      role: zone.endpoint.includes("wrist") ? "hand" : "foot",
+    } satisfies Hold;
+  });
+}
+
+function contactsFor(kind: AttemptKind, zones: ContactZoneCandidate[], startMs: number, endMs: number): Phase["contacts"] {
+  return zones.filter((zone) => zone.endMs >= startMs && zone.startMs <= endMs).map((zone) => ({
+    limb: limbForEndpoint[zone.endpoint],
+    hold_id: holdId(kind, zone),
+    confidence: rounded(clamp(zone.meanVisibility * (zone.label === "candidate" ? 0.9 : 0.68), 0.35, 0.89)),
+    status: zone.label,
+  }));
+}
+
+function attemptPhases(kind: AttemptKind, attempt: CompletedAttempt, zones: ContactZoneCandidate[]): Phase[] {
   const facts = attemptFacts(attempt);
   const quality = evidenceQuality(attempt);
   const prefix = kind === "failed" ? "F" : "R";
-  const limitations = quality === "low"
-    ? ["Phone sampling was limited; timing signals may be coarse."]
-    : [];
-  return [
-    {
-      phase_id: "P1",
-      label: "Setup window",
-      start_ms: 0,
-      end_ms: facts.mainStart,
-      contacts: [],
-      landmarks: [],
-      metrics: [metric(`${prefix}-SETUP`, "Setup window", facts.mainStart, "ms", "Time before the first sustained pixel-motion window.")],
-      evidence_quality: quality,
-      low_quality_reasons: limitations,
-    },
-    {
-      phase_id: "P2",
-      label: "Main movement window",
-      start_ms: facts.mainStart,
-      end_ms: facts.mainEnd,
-      contacts: [],
-      landmarks: [],
-      metrics: [
-        metric(`${prefix}-ACTIVE`, "Visible movement window", facts.activeWindowMs, "ms", "Duration from the first to the last sustained pixel-motion window."),
-        metric(`${prefix}-ENERGY`, "Mean pixel motion", facts.meanMotion, "normalized", "Exposure-compensated frame-change energy; this is not body speed."),
-      ],
-      evidence_quality: quality,
-      low_quality_reasons: limitations,
-    },
-    {
-      phase_id: "P3",
-      label: "Settle / finish window",
-      start_ms: facts.mainEnd,
-      end_ms: facts.durationMs,
-      contacts: [],
-      landmarks: [],
-      metrics: [metric(`${prefix}-STALL`, "Longest still window", facts.longestStallMs, "ms", "Longest sampled interval classified as low pixel motion.")],
-      evidence_quality: quality,
-      low_quality_reasons: limitations,
-    },
+  const ranges = [
+    { id: "P1", label: "Setup window", start: 0, end: facts.mainStart },
+    { id: "P2", label: "Main movement window", start: facts.mainStart, end: facts.mainEnd },
+    { id: "P3", label: "Settle / finish window", start: facts.mainEnd, end: facts.durationMs },
   ];
+  return ranges.map((range) => {
+    const frames = poseFrames(attempt, range.start, range.end);
+    const baseMetrics = range.id === "P1"
+      ? [metric(`${prefix}-SETUP`, "Setup window", facts.mainStart, "ms", "Time before the first sustained pixel-motion window.")]
+      : range.id === "P2"
+        ? [
+            metric(`${prefix}-ACTIVE`, "Visible movement window", facts.activeWindowMs, "ms", "Duration from the first to the last sustained pixel-motion window."),
+            metric(`${prefix}-ENERGY`, "Mean pixel motion", facts.meanMotion, "normalized", "Exposure-compensated frame-change energy; this is not body speed."),
+          ]
+        : [metric(`${prefix}-STALL`, "Longest still window", facts.longestStallMs, "ms", "Longest sampled interval classified as low pixel motion.")];
+    const poseMetrics = biomechanicsMetrics(frames).map((spec) => metric(
+      `${prefix}-${range.id}-${spec.suffix}`,
+      spec.label,
+      spec.value,
+      spec.unit,
+      spec.description,
+    ));
+    const lowQualityReasons = quality === "low"
+      ? [completedPose(attempt) ? "Pose coverage or phone sampling was limited; biomechanics are coarse 2D observations." : "Pose evidence was unavailable; this phase uses motion timing only."]
+      : [];
+    return {
+      phase_id: range.id,
+      label: range.label,
+      start_ms: range.start,
+      end_ms: range.end,
+      contacts: contactsFor(kind, zones, range.start, range.end),
+      landmarks: frames.map(landmarkFrame),
+      metrics: [...baseMetrics, ...poseMetrics],
+      evidence_quality: quality,
+      low_quality_reasons: lowQualityReasons,
+    };
+  });
 }
 
 function cueFor(failed: ReturnType<typeof attemptFacts>, reference: ReturnType<typeof attemptFacts>) {
-  if (failed.longestStallMs > reference.longestStallMs + 500) {
-    return {
-      cue: "Keep the next move ready before the longest pause.",
-      drill: "Replay the longest still window, then rehearse that transition three times without adding an extra pause.",
-    };
-  }
-  if (failed.activeWindowMs > reference.activeWindowMs * 1.15) {
-    return {
-      cue: "Carry a steadier rhythm through the main movement window.",
-      drill: "Count the reference rhythm aloud, then repeat the same section three times at that cadence.",
-    };
-  }
-  if (failed.activeWindowMs < reference.activeWindowMs * 0.85) {
-    return {
-      cue: "Give each transition a little more time before the next move.",
-      drill: "Repeat the sequence with a short one-count at each stable position and compare the new timing.",
-    };
-  }
-  return {
-    cue: "Match the reference rhythm through the main movement window.",
-    drill: "Replay both clips at the highlighted moment, count the cadence, and record one more attempt using that rhythm.",
+  if (failed.longestStallMs > reference.longestStallMs + 500) return {
+    cue: "Keep the next move ready before the longest pause.",
+    drill: "Replay the longest still window, then rehearse that transition three times without adding an extra pause.",
   };
+  if (failed.activeWindowMs > reference.activeWindowMs * 1.15) return {
+    cue: "Carry a steadier rhythm through the main movement window.",
+    drill: "Count the reference rhythm aloud, then repeat the same section three times at that cadence.",
+  };
+  return {
+    cue: "Match the reference body shape and rhythm through the highlighted window.",
+    drill: "Replay both highlighted frames, choose one visible joint difference, then record three controlled repetitions from the same phone angle.",
+  };
+}
+
+type PoseComparison = {
+  failedMetric: Metric;
+  referenceMetric: Metric;
+  observation: string;
+  reason: string;
+};
+
+function strongestPoseComparison(failedPhases: Phase[], referencePhases: Phase[]): PoseComparison | null {
+  const failed = failedPhases.find((phase) => phase.phase_id === "P2")?.metrics ?? [];
+  const reference = referencePhases.find((phase) => phase.phase_id === "P2")?.metrics ?? [];
+  const normalization: Record<Metric["unit"], number> = { ms: 10_000, normalized: 1, degrees: 180, ratio: 3 };
+  const candidates = failed.flatMap((failedMetric) => {
+    const suffix = failedMetric.id.replace(/^F-/, "");
+    if (suffix === "ACTIVE" || suffix === "ENERGY") return [];
+    const referenceMetric = reference.find((item) => item.id === `R-${suffix}`);
+    if (!referenceMetric || referenceMetric.unit !== failedMetric.unit) return [];
+    return [{ failedMetric, referenceMetric, score: Math.abs(failedMetric.value - referenceMetric.value) / normalization[failedMetric.unit] }];
+  }).sort((left, right) => right.score - left.score);
+  const selected = candidates[0];
+  if (!selected) return null;
+  const unit = selected.failedMetric.unit === "degrees" ? "°" : selected.failedMetric.unit === "normalized" ? " video widths" : "";
+  return {
+    failedMetric: selected.failedMetric,
+    referenceMetric: selected.referenceMetric,
+    observation: `${selected.failedMetric.label} measured ${selected.failedMetric.value}${unit} in the failed attempt and ${selected.referenceMetric.value}${unit} in the reference across visible 2D pose samples.`,
+    reason: `${selected.failedMetric.label} differs between the two visible pose sequences.`,
+  };
+}
+
+function nearestPoseFrame(attempt: CompletedAttempt, targetMs: number, startMs: number, endMs: number) {
+  return poseFrames(attempt, startMs, endMs).reduce<PoseEvidenceFrame | null>((nearest, frame) =>
+    !nearest || Math.abs(frame.time_ms - targetMs) < Math.abs(nearest.time_ms - targetMs) ? frame : nearest, null);
 }
 
 export function createMotionGroundedReview(
@@ -140,10 +307,15 @@ export function createMotionGroundedReview(
 ): GroundedReviewOutput {
   const failed = attemptFacts(attempts.failed);
   const reference = attemptFacts(attempts.reference);
-  const failedPhases = attemptPhases("failed", attempts.failed);
-  const referencePhases = attemptPhases("reference", attempts.reference);
+  const failedPose = completedPose(attempts.failed);
+  const referencePose = completedPose(attempts.reference);
+  const failedZones = failedPose ? stationaryEndpointContactZones(failedPose.frames) : [];
+  const referenceZones = referencePose ? stationaryEndpointContactZones(referencePose.frames) : [];
+  const failedPhases = attemptPhases("failed", attempts.failed, failedZones);
+  const referencePhases = attemptPhases("reference", attempts.reference, referenceZones);
   const quality: EvidenceQuality = evidenceQuality(attempts.failed) === "medium"
     && evidenceQuality(attempts.reference) === "medium" ? "medium" : "low";
+  const poseComparison = strongestPoseComparison(failedPhases, referencePhases);
   const movementDifference = failed.activeWindowMs - reference.activeWindowMs;
   const differenceMs = Math.abs(movementDifference);
   const comparison = movementDifference === 0
@@ -151,57 +323,77 @@ export function createMotionGroundedReview(
     : `${differenceMs} ms ${movementDifference > 0 ? "longer than" : "shorter than"} the reference window`;
   const cue = cueFor(failed, reference);
   const mediaUrl = (kind: AttemptKind) => `${origin}/api/analysis/jobs/${encodeURIComponent(jobId)}/videos/${kind}`;
-
+  const failedFrame = nearestPoseFrame(attempts.failed, failed.peakMotionMs, failed.mainStart, failed.mainEnd);
+  const referenceFrame = nearestPoseFrame(attempts.reference, reference.peakMotionMs, reference.mainStart, reference.mainEnd);
+  const failedFrameTime = failedFrame?.time_ms ?? failed.peakMotionMs;
+  const referenceFrameTime = referenceFrame?.time_ms ?? reference.peakMotionMs;
+  const failedVisible = failedFrame ? Object.keys(poseLandmarkMap(failedFrame)) : [];
+  const referenceVisible = referenceFrame ? Object.keys(poseLandmarkMap(referenceFrame)) : [];
+  const hasPose = Boolean(failedPose && referencePose);
+  const limitations = [
+    hasPose
+      ? "Pose landmarks are sampled, 2D model observations; they are not calibrated wall depth, force, load, fatigue, or a diagnosis."
+      : "Pose evidence was unavailable for one or both clips, so this comparison falls back to phone motion timing.",
+    "Colored endpoint zones are stationary hand/foot candidates only. They do not confirm a physical hold or contact.",
+    "Occlusion, loose clothing, camera movement, perspective, and different framing can change the measurements.",
+  ];
   const evidence: CvEvidence = {
     contract_version: "0.1.0",
-    pipeline_version: "phone-motion-v1",
-    route: { id: `phone-comparison-${jobId}`, name: "Phone motion comparison", holds: [] },
+    pipeline_version: hasPose ? "phone-pose-motion-v1" : "phone-motion-v1",
+    route: {
+      id: `phone-comparison-${jobId}`,
+      name: "Phone pose comparison",
+      holds: [...holdsFor("failed", failedZones), ...holdsFor("reference", referenceZones)],
+    },
     attempts: {
       failed: { video_url: mediaUrl("failed"), duration_ms: failed.durationMs, phases: failedPhases },
       reference: { video_url: mediaUrl("reference"), duration_ms: reference.durationMs, phases: referencePhases },
     },
     divergence_candidates: [{
-      id: "D-PHONE-MOTION-1",
+      id: hasPose ? "D-PHONE-POSE-1" : "D-PHONE-MOTION-1",
       phase_id: "P2",
-      failed_metric_ids: ["F-ACTIVE", "F-ENERGY"],
-      reference_metric_ids: ["R-ACTIVE", "R-ENERGY"],
-      reason: `The visible movement window is ${comparison}.`,
+      failed_metric_ids: poseComparison ? [poseComparison.failedMetric.id] : ["F-ACTIVE", "F-ENERGY"],
+      reference_metric_ids: poseComparison ? [poseComparison.referenceMetric.id] : ["R-ACTIVE", "R-ENERGY"],
+      reason: poseComparison?.reason ?? `The visible movement window is ${comparison}.`,
       evidence_quality: quality,
     }],
     evidence_frames: [
-      { frame_id: "F-MOTION-PEAK", attempt: "failed", phase_id: "P2", time_ms: failed.peakMotionMs, image_url: "", caption: "Highest sampled pixel-motion moment in the failed attempt.", visible_landmarks: [] },
-      { frame_id: "R-MOTION-PEAK", attempt: "reference", phase_id: "P2", time_ms: reference.peakMotionMs, image_url: "", caption: "Highest sampled pixel-motion moment in the reference attempt.", visible_landmarks: [] },
+      { frame_id: "F-POSE-KEY", attempt: "failed", phase_id: "P2", time_ms: failedFrameTime, image_url: "", caption: failedFrame ? "Visible pose sample nearest the failed attempt's peak-motion moment." : "Highest sampled pixel-motion moment in the failed attempt.", visible_landmarks: failedVisible },
+      { frame_id: "R-POSE-KEY", attempt: "reference", phase_id: "P2", time_ms: referenceFrameTime, image_url: "", caption: referenceFrame ? "Visible pose sample nearest the reference attempt's peak-motion moment." : "Highest sampled pixel-motion moment in the reference attempt.", visible_landmarks: referenceVisible },
     ],
-    limitations: [
-      "This first working analyzer measures exposure-compensated pixel motion, timing, brightness, and sharpness on the phone.",
-      "It does not yet identify body joints, holds, technique, force, depth, fatigue, or the cause of a fall.",
-      "Camera movement can look like climber movement, so use one fixed angle for both clips.",
-    ],
+    limitations,
   };
-
+  const metricIds = poseComparison
+    ? [poseComparison.failedMetric.id, poseComparison.referenceMetric.id]
+    : ["F-ACTIVE", "F-ENERGY", "R-ACTIVE", "R-ENERGY"];
+  const observation = poseComparison?.observation
+    ?? `Measured visible movement windows were ${failed.activeWindowMs} ms (failed) and ${reference.activeWindowMs} ms (reference); mean pixel-motion energy was ${failed.meanMotion} and ${reference.meanMotion}.`;
   const review: Review = {
     contract_version: "0.1.0",
-    summary: `The failed attempt's main visible movement window was ${comparison}.`,
+    summary: poseComparison
+      ? `${poseComparison.failedMetric.label} is the clearest measured 2D pose difference in the main movement window.`
+      : `The failed attempt's main visible movement window was ${comparison}.`,
     first_divergence: {
       phase_id: "P2",
-      failed_frame_id: "F-MOTION-PEAK",
-      reference_frame_id: "R-MOTION-PEAK",
-      observation: `Measured visible movement windows were ${failed.activeWindowMs} ms (failed) and ${reference.activeWindowMs} ms (reference); mean pixel-motion energy was ${failed.meanMotion} and ${reference.meanMotion}.`,
-      inference: "The pacing differs on camera. That can guide a rhythm drill, but pixel motion alone cannot establish a technical or biomechanical cause.",
+      failed_frame_id: "F-POSE-KEY",
+      reference_frame_id: "R-POSE-KEY",
+      observation,
+      inference: hasPose
+        ? "The body shapes differ in the image. This can guide a controlled comparison, but 2D pose cannot establish hold contact, force, depth, pain, or the cause of the outcome."
+        : "The pacing differs on camera. Pixel motion alone cannot establish a technical or biomechanical cause.",
       evidence_quality: quality,
-      metric_ids: ["F-ACTIVE", "F-ENERGY", "R-ACTIVE", "R-ENERGY"],
-      alternative_explanations: ["The phone moved between or during clips.", "People or objects moved in the background.", "The attempts started or ended at different moments."],
+      metric_ids: metricIds,
+      alternative_explanations: ["The camera angle or crop differed between clips.", "A joint or endpoint was briefly occluded.", "The clips captured different portions of the attempt."],
     },
     timeline_marks: [
       { id: "T-SETUP", phase_id: "P1", at_ms: failed.mainStart, label: "Visible movement begins", category: "calculated", note: "First sustained frame-change window on the failed clip.", metric_ids: ["F-SETUP"] },
-      { id: "T-PEAK", phase_id: "P2", at_ms: failed.peakMotionMs, label: "Highest sampled motion", category: "calculated", note: "Largest exposure-compensated pixel change in the failed clip.", metric_ids: ["F-ENERGY", "R-ENERGY"] },
+      { id: "T-POSE", phase_id: "P2", at_ms: failedFrameTime, label: hasPose ? "Compared pose sample" : "Highest sampled motion", category: "calculated", note: hasPose ? "Nearest usable pose sample to the failed clip's peak-motion moment." : "Largest exposure-compensated pixel change in the failed clip.", metric_ids: metricIds },
       { id: "T-SETTLE", phase_id: "P3", at_ms: failed.mainEnd, label: "Movement window ends", category: "calculated", note: "Last sustained frame-change window on the failed clip.", metric_ids: ["F-ACTIVE", "R-ACTIVE"] },
     ],
     one_cue: cue.cue,
     drill: cue.drill,
-    limitations: evidence.limitations,
+    limitations,
   };
-
   const output: GroundedReviewOutput = {
     contract_version: "0.1.0",
     job_id: jobId,

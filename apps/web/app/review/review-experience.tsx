@@ -8,12 +8,17 @@ const LIMB_LINES: [string, string][] = [
   ["head", "left_shoulder"],
   ["head", "right_shoulder"],
   ["left_shoulder", "right_shoulder"],
-  ["left_shoulder", "left_hand"],
-  ["right_shoulder", "right_hand"],
-  ["left_shoulder", "hip"],
-  ["right_shoulder", "hip"],
-  ["hip", "left_foot"],
-  ["hip", "right_foot"],
+  ["left_shoulder", "left_elbow"],
+  ["left_elbow", "left_hand"],
+  ["right_shoulder", "right_elbow"],
+  ["right_elbow", "right_hand"],
+  ["left_shoulder", "left_hip"],
+  ["right_shoulder", "right_hip"],
+  ["left_hip", "right_hip"],
+  ["left_hip", "left_knee"],
+  ["left_knee", "left_foot"],
+  ["right_hip", "right_knee"],
+  ["right_knee", "right_foot"],
 ];
 
 function formatTime(ms: number) {

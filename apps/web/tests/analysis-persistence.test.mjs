@@ -29,7 +29,7 @@ class FakeStatement {
     const sql = normalized(this.query);
     if (sql.startsWith("insert or ignore into analysis_jobs")) {
       const [jobId, clientRequestId, contractVersion, progressMessage, retainVideo,
-        locale, timeZone, requestJson, createdAt, updatedAt] = this.values;
+        locale, timeZone, requestJson, requestSha256, createdAt, updatedAt] = this.values;
       if (![...this.database.jobs.values()].some((job) => job.client_request_id === clientRequestId)) {
         this.database.jobs.set(jobId, {
           job_id: jobId,
@@ -43,6 +43,7 @@ class FakeStatement {
           locale,
           time_zone: timeZone,
           request_json: requestJson,
+          request_sha256: requestSha256,
           result_object_key: null,
           error_code: null,
           error_message: null,
@@ -50,6 +51,22 @@ class FakeStatement {
           upload_completed_at: null,
           created_at: createdAt,
           updated_at: updatedAt,
+        });
+      }
+      return { success: true };
+    }
+    if (sql.startsWith("insert or ignore into analysis_client_evidence")) {
+      const [jobId, attempt, evidenceJson, evidenceSha256, deleteAfter, createdAt] = this.values;
+      const key = `${jobId}:${attempt}`;
+      if (!this.database.evidence.has(key)) {
+        this.database.evidence.set(key, {
+          job_id: jobId,
+          attempt,
+          evidence_json: evidenceJson,
+          evidence_sha256: evidenceSha256,
+          delete_after: deleteAfter,
+          created_at: createdAt,
+          deleted_at: null,
         });
       }
       return { success: true };
@@ -124,6 +141,17 @@ class FakeStatement {
       if (asset?.upload_state !== "deleted") Object.assign(asset, { upload_state: "deleted", deleted_at: deletedAt });
       return { success: true };
     }
+    if (sql.startsWith("update analysis_client_evidence set evidence_json = 'null'")) {
+      const [deletedAt, jobId, deleteBefore] = this.values;
+      let changes = 0;
+      for (const row of this.database.evidence.values()) {
+        if (row.job_id === jobId && row.deleted_at === null && row.delete_after <= deleteBefore) {
+          Object.assign(row, { evidence_json: "null", deleted_at: deletedAt });
+          changes += 1;
+        }
+      }
+      return { success: true, meta: { changes } };
+    }
     if (sql.startsWith("update analysis_jobs set state = 'succeeded'")) {
       const [message, resultObjectKey, updatedAt, jobId] = this.values;
       const job = this.database.jobs.get(jobId);
@@ -160,6 +188,13 @@ class FakeStatement {
           .sort((left, right) => left.attempt.localeCompare(right.attempt)),
       };
     }
+    if (sql.includes("from analysis_client_evidence")) {
+      return {
+        results: [...this.database.evidence.values()]
+          .filter((row) => row.job_id === this.values[0] && row.deleted_at === null)
+          .sort((left, right) => left.attempt.localeCompare(right.attempt)),
+      };
+    }
     throw new Error(`Unhandled fake D1 query: ${sql}`);
   }
 }
@@ -167,6 +202,7 @@ class FakeStatement {
 class FakeD1 {
   jobs = new Map();
   assets = new Map();
+  evidence = new Map();
 
   prepare(query) {
     return new FakeStatement(this, query);
@@ -217,6 +253,11 @@ class FakeR2 {
 }
 
 function fixture(overrides = {}) {
+  const poseEvidence = {
+    status: "completed",
+    analyzer_version: "mediapipe-pose-lite-v1",
+    frames: [{ time_ms: 0, points: [[0.5, 0.5, 0.9]] }],
+  };
   return {
     jobId: "job_phone_001",
     clientRequestId: "request_phone_001",
@@ -225,6 +266,12 @@ function fixture(overrides = {}) {
     locale: "en-US",
     timeZone: "America/La_Paz",
     request: { consent: { analyze_video: true, retain_video: false } },
+    requestHash: "request-hash-001",
+    poseEvidence: {
+      failed: { evidence: poseEvidence, evidenceHash: "pose-hash-failed" },
+      reference: { evidence: poseEvidence, evidenceHash: "pose-hash-reference" },
+    },
+    evidenceDeleteAfter: "2026-07-19T12:00:00.000Z",
     assets: {
       failed: {
         assetId: "asset_failed_001",
@@ -254,13 +301,35 @@ function fixture(overrides = {}) {
 }
 
 test("schema bootstrap keeps every D1 statement isolated", () => {
-  assert.equal(ANALYSIS_SCHEMA_STATEMENTS.length, 5);
+  assert.equal(ANALYSIS_SCHEMA_STATEMENTS.length, 7);
   for (const statement of ANALYSIS_SCHEMA_STATEMENTS) {
     assert.equal(statement.trim().split(";").filter(Boolean).length, 1);
   }
 });
 
 function hostedCreatePayload() {
+  const landmarkNames = [
+    "nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+    "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", "right_knee",
+    "left_ankle", "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index",
+  ];
+  const pose = () => ({
+    status: "completed",
+    analyzer_version: "mediapipe-pose-lite-v1",
+    model: "pose_landmarker_lite_float16",
+    coordinate_space: "normalized_display_upright",
+    source_size: { width_px: 1080, height_px: 1920 },
+    duration_ms: 12_000,
+    requested_sample_count: 6,
+    usable_frame_count: 6,
+    coverage: 1,
+    landmark_names: landmarkNames,
+    frames: Array.from({ length: 6 }, (_, index) => ({
+      time_ms: index * 2_000,
+      points: landmarkNames.map(() => [0.5, 0.5, 0.9]),
+    })),
+    limitations: ["Advisory phone landmarks require server revalidation."],
+  });
   const motion = () => ({
     status: "completed",
     analyzerVersion: "browser-video-evidence-v1",
@@ -301,8 +370,8 @@ function hostedCreatePayload() {
     contract_version: "0.1.0",
     client_request_id: "request_hosted_001",
     attempts: {
-      failed: { attempt: "failed", asset_id: "asset_hosted_failed", capture: capture(12), client_motion: motion() },
-      reference: { attempt: "reference", asset_id: "asset_hosted_reference", capture: capture(14), client_motion: motion() },
+      failed: { attempt: "failed", asset_id: "asset_hosted_failed", capture: capture(12), client_motion: motion(), client_pose: pose() },
+      reference: { attempt: "reference", asset_id: "asset_hosted_reference", capture: capture(14), client_motion: motion(), client_pose: pose() },
     },
     consent: { analyze_video: true, retain_video: false },
     locale: "en-US",
@@ -333,6 +402,29 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
   const created = await createdResponse.json();
   assert.equal(created.state, "uploading");
   assert.match(created.job_id, /^job_[a-f0-9]{32}$/);
+  const storedRequest = JSON.parse(db.jobs.get(created.job_id).request_json);
+  assert.equal(storedRequest.attempts.failed.client_pose, undefined);
+  assert.equal(storedRequest.attempts.reference.client_pose, undefined);
+  assert.match(db.jobs.get(created.job_id).request_sha256, /^[a-f0-9]{64}$/);
+  const storedPose = await persistence.loadPoseEvidence(created.job_id);
+  assert.equal(storedPose.failed.evidence.status, "completed");
+  assert.match(storedPose.failed.evidenceHash, /^[a-f0-9]{64}$/);
+
+  const changedPayload = hostedCreatePayload();
+  changedPayload.attempts.failed.client_pose.frames[0].points[0][0] = 0.6;
+  const conflictResponse = await handleHostedIngestionRequest(new Request("https://sendsei.example/api/analysis/jobs", {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": "request_hosted_001" },
+    body: JSON.stringify(changedPayload),
+  }), bindings, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+    token: () => "c".repeat(64),
+  });
+  assert.equal(conflictResponse.status, 409);
+  assert.equal((await conflictResponse.json()).error.code, "idempotency_conflict");
 
   const clipBytes = { failed: new Uint8Array(12), reference: new Uint8Array(14) };
   const rejectedUpload = await handleHostedIngestionRequest(new Request(created.upload_targets.failed.upload_url, {
@@ -417,8 +509,8 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
   assert.equal(resultResponse.status, 200);
   const result = await resultResponse.json();
   assert.equal(result.job_id, created.job_id);
-  assert.equal(result.evidence.pipeline_version, "phone-motion-v1");
-  assert.equal(result.evidence.route.holds.length, 0);
+  assert.equal(result.evidence.pipeline_version, "phone-pose-motion-v1");
+  assert(result.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length > 0);
 
   const rangeResponse = await handleHostedIngestionRequest(new Request(
     `https://sendsei.example/api/analysis/jobs/${created.job_id}/videos/failed`,
@@ -449,6 +541,19 @@ test("job creation is idempotent by client request and persists two upload asset
   assert.equal(repeated.job.job_id, first.job.job_id);
   assert.equal(db.jobs.size, 1);
   assert.equal(db.assets.size, 2);
+  assert.equal(db.evidence.size, 2);
+});
+
+test("idempotent creation rejects materially different request or pose evidence", async () => {
+  const db = new FakeD1();
+  const store = new AnalysisPersistence(db, new FakeR2());
+  await store.createJob(fixture());
+  await assert.rejects(
+    () => store.createJob(fixture({ jobId: "job_phone_retry", requestHash: "different-request-hash" })),
+    /analysis_idempotency_conflict/,
+  );
+  assert.equal(db.jobs.size, 1);
+  assert.equal(db.evidence.size, 2);
 });
 
 test("upload completion verifies R2 bytes before queueing durable analysis", async () => {
@@ -506,10 +611,13 @@ test("a mismatched R2 object never queues the job", async () => {
   assert.equal((await store.getJob(input.jobId)).job.state, "uploading");
 });
 
-test("expired videos are removed from R2 and marked deleted in D1", async () => {
+test("expired videos and pose evidence are redacted together", async () => {
   const db = new FakeD1();
   const r2 = new FakeR2();
-  const input = fixture({ retentionUntil: "2026-07-17T12:01:00.000Z" });
+  const input = fixture({
+    retentionUntil: "2026-07-17T12:01:00.000Z",
+    evidenceDeleteAfter: "2026-07-17T12:01:00.000Z",
+  });
   const store = new AnalysisPersistence(db, r2);
   await store.createJob(input);
   r2.objects.set(input.assets.failed.objectKey, { size: 12, etag: "failed" });
@@ -520,4 +628,9 @@ test("expired videos are removed from R2 and marked deleted in D1", async () => 
   assert.equal(deleted, 2);
   assert.deepEqual(r2.deleted.sort(), [input.assets.failed.objectKey, input.assets.reference.objectKey].sort());
   assert.equal((await store.getJob(input.jobId)).assets.failed.upload_state, "deleted");
+  assert.deepEqual(await store.loadPoseEvidence(input.jobId), {});
+  const redacted = db.evidence.get(`${input.jobId}:failed`);
+  assert.equal(redacted.evidence_json, "null");
+  assert.equal(redacted.evidence_sha256, "pose-hash-failed");
+  assert.equal(redacted.deleted_at, "2026-07-17T12:02:00.000Z");
 });

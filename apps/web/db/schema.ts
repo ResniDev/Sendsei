@@ -19,6 +19,7 @@ export const createAnalysisJobsTable = `
     locale TEXT,
     time_zone TEXT,
     request_json TEXT NOT NULL,
+    request_sha256 TEXT NOT NULL DEFAULT '',
     result_object_key TEXT,
     error_code TEXT,
     error_message TEXT,
@@ -26,6 +27,19 @@ export const createAnalysisJobsTable = `
     upload_completed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+  )
+`;
+
+export const createAnalysisClientEvidenceTable = `
+  CREATE TABLE IF NOT EXISTS analysis_client_evidence (
+    job_id TEXT NOT NULL REFERENCES analysis_jobs(job_id) ON DELETE CASCADE,
+    attempt TEXT NOT NULL CHECK (attempt IN ('failed', 'reference')),
+    evidence_json TEXT NOT NULL,
+    evidence_sha256 TEXT NOT NULL,
+    delete_after TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    PRIMARY KEY (job_id, attempt)
   )
 `;
 
@@ -67,10 +81,17 @@ export const createAnalysisJobsStateIndex = `
   ON analysis_jobs (state, updated_at)
 `;
 
+export const createAnalysisClientEvidenceRetentionIndex = `
+  CREATE INDEX IF NOT EXISTS analysis_client_evidence_retention_idx
+  ON analysis_client_evidence (deleted_at, delete_after)
+`;
+
 export const ANALYSIS_SCHEMA_STATEMENTS = [
   createAnalysisJobsTable,
   createAnalysisAssetsTable,
+  createAnalysisClientEvidenceTable,
   createAnalysisAssetsJobIndex,
   createAnalysisAssetsRetentionIndex,
   createAnalysisJobsStateIndex,
+  createAnalysisClientEvidenceRetentionIndex,
 ] as const;

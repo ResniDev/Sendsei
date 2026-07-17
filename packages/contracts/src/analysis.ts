@@ -109,12 +109,68 @@ export interface AbstainedVideoEvidence {
 
 export type OnDeviceVideoEvidence = CompletedVideoEvidence | AbstainedVideoEvidence;
 
+export type PoseLandmarkName =
+  | "nose"
+  | "left_shoulder" | "right_shoulder"
+  | "left_elbow" | "right_elbow"
+  | "left_wrist" | "right_wrist"
+  | "left_hip" | "right_hip"
+  | "left_knee" | "right_knee"
+  | "left_ankle" | "right_ankle"
+  | "left_heel" | "right_heel"
+  | "left_foot_index" | "right_foot_index";
+
+/** Normalized x, normalized y, and visibility in the fixed landmark order. */
+export type PoseLandmarkSample = [number, number, number];
+
+export interface PoseEvidenceFrame {
+  time_ms: number;
+  points: Array<PoseLandmarkSample | null>;
+}
+
+export interface CompletedPoseEvidence {
+  status: "completed";
+  analyzer_version: "mediapipe-pose-lite-v1";
+  model: "pose_landmarker_lite_float16";
+  coordinate_space: "normalized_display_upright";
+  source_size: { width_px: number; height_px: number };
+  duration_ms: number;
+  requested_sample_count: number;
+  usable_frame_count: number;
+  coverage: number;
+  landmark_names: PoseLandmarkName[];
+  frames: PoseEvidenceFrame[];
+  limitations: string[];
+}
+
+export interface AbstainedPoseEvidence {
+  status: "abstained";
+  analyzer_version: "mediapipe-pose-lite-v1";
+  model: "pose_landmarker_lite_float16";
+  duration_ms: number | null;
+  limitations: string[];
+  abstention: {
+    code:
+      | "analysis_aborted"
+      | "media_decode_failed"
+      | "metadata_unavailable"
+      | "model_unavailable"
+      | "runtime_unavailable"
+      | "insufficient_pose";
+    message: string;
+    retryable: boolean;
+  };
+}
+
+export type OnDevicePoseEvidence = CompletedPoseEvidence | AbstainedPoseEvidence;
+
 export interface AnalysisAttemptInput {
   attempt: AttemptKind;
   asset_id: string;
   capture: CaptureMetadata;
   client_quality?: CaptureQualityReport;
   client_motion?: OnDeviceVideoEvidence;
+  client_pose?: OnDevicePoseEvidence;
 }
 
 export interface CreateAnalysisRequest {
@@ -289,6 +345,14 @@ function nonNegativeNumberAt(value: unknown, path: string, errors: ErrorList, in
   return true;
 }
 
+function boundedNumberAt(value: unknown, minimum: number, maximum: number, path: string, errors: ErrorList): boolean {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < minimum || value > maximum) {
+    errors.push(`${path} must be between ${minimum} and ${maximum}`);
+    return false;
+  }
+  return true;
+}
+
 function validateVersion(object: JsonObject, errors: ErrorList): void {
   if (object.contract_version !== ANALYSIS_JOB_CONTRACT_VERSION) {
     errors.push(`contract_version must equal ${ANALYSIS_JOB_CONTRACT_VERSION}`);
@@ -397,6 +461,88 @@ function validateClientMotion(value: unknown, path: string, errors: ErrorList): 
   objectAt(motion.keyMoments, `${path}.keyMoments`, errors);
 }
 
+const POSE_LANDMARK_NAMES: readonly PoseLandmarkName[] = [
+  "nose",
+  "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+  "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", "right_knee",
+  "left_ankle", "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index",
+];
+
+function validateClientPose(value: unknown, path: string, errors: ErrorList): void {
+  const pose = objectAt(value, path, errors);
+  if (!pose) return;
+  enumAt(pose.status, ["completed", "abstained"], `${path}.status`, errors);
+  if (pose.analyzer_version !== "mediapipe-pose-lite-v1") errors.push(`${path}.analyzer_version must equal mediapipe-pose-lite-v1`);
+  if (pose.model !== "pose_landmarker_lite_float16") errors.push(`${path}.model must equal pose_landmarker_lite_float16`);
+  validateStringArray(pose.limitations, `${path}.limitations`, errors);
+  if (Array.isArray(pose.limitations) && (pose.limitations.length > 8 || pose.limitations.some((item) => typeof item === "string" && item.length > 160))) {
+    errors.push(`${path}.limitations must contain at most 8 items of 160 characters`);
+  }
+
+  if (pose.status === "abstained") {
+    if (pose.duration_ms !== null) nonNegativeNumberAt(pose.duration_ms, `${path}.duration_ms`, errors, true);
+    const abstention = objectAt(pose.abstention, `${path}.abstention`, errors);
+    if (abstention) {
+      enumAt(abstention.code, ["analysis_aborted", "media_decode_failed", "metadata_unavailable", "model_unavailable", "runtime_unavailable", "insufficient_pose"], `${path}.abstention.code`, errors);
+      stringAt(abstention.message, `${path}.abstention.message`, errors);
+      if (typeof abstention.retryable !== "boolean") errors.push(`${path}.abstention.retryable must be a boolean`);
+    }
+    return;
+  }
+  if (pose.status !== "completed") return;
+
+  if (pose.coordinate_space !== "normalized_display_upright") errors.push(`${path}.coordinate_space must equal normalized_display_upright`);
+  const sourceSize = objectAt(pose.source_size, `${path}.source_size`, errors);
+  if (sourceSize) {
+    positiveNumberAt(sourceSize.width_px, `${path}.source_size.width_px`, errors, true);
+    positiveNumberAt(sourceSize.height_px, `${path}.source_size.height_px`, errors, true);
+  }
+  positiveNumberAt(pose.duration_ms, `${path}.duration_ms`, errors, true);
+  positiveNumberAt(pose.requested_sample_count, `${path}.requested_sample_count`, errors, true);
+  positiveNumberAt(pose.usable_frame_count, `${path}.usable_frame_count`, errors, true);
+  if (typeof pose.requested_sample_count === "number" && pose.requested_sample_count > 24) errors.push(`${path}.requested_sample_count must not exceed 24`);
+  if (typeof pose.usable_frame_count === "number" && typeof pose.requested_sample_count === "number" && pose.usable_frame_count > pose.requested_sample_count) {
+    errors.push(`${path}.usable_frame_count must not exceed requested_sample_count`);
+  }
+  unitNumberAt(pose.coverage, `${path}.coverage`, errors);
+  if (!Array.isArray(pose.landmark_names) || pose.landmark_names.length !== POSE_LANDMARK_NAMES.length
+    || pose.landmark_names.some((name, index) => name !== POSE_LANDMARK_NAMES[index])) {
+    errors.push(`${path}.landmark_names must match the fixed Sendsei pose landmark order`);
+  }
+  if (!Array.isArray(pose.frames) || pose.frames.length < 6 || pose.frames.length > 24) {
+    errors.push(`${path}.frames must contain between 6 and 24 usable frames`);
+    return;
+  }
+  if (typeof pose.usable_frame_count === "number" && pose.frames.length !== pose.usable_frame_count) {
+    errors.push(`${path}.usable_frame_count must equal frames.length`);
+  }
+  let previousTime = -1;
+  pose.frames.forEach((item, frameIndex) => {
+    const frame = objectAt(item, `${path}.frames[${frameIndex}]`, errors);
+    if (!frame) return;
+    if (nonNegativeNumberAt(frame.time_ms, `${path}.frames[${frameIndex}].time_ms`, errors, true) && typeof frame.time_ms === "number") {
+      if (frame.time_ms <= previousTime) errors.push(`${path}.frames time_ms values must be strictly increasing`);
+      previousTime = frame.time_ms;
+    }
+    if (!Array.isArray(frame.points) || frame.points.length !== POSE_LANDMARK_NAMES.length) {
+      errors.push(`${path}.frames[${frameIndex}].points must contain ${POSE_LANDMARK_NAMES.length} ordered samples`);
+      return;
+    }
+    for (let pointIndex = 0; pointIndex < frame.points.length; pointIndex += 1) {
+      const point = frame.points[pointIndex];
+      if (point === null) continue;
+      const pointPath = `${path}.frames[${frameIndex}].points[${pointIndex}]`;
+      if (!Array.isArray(point) || point.length !== 3) {
+        errors.push(`${pointPath} must be [x, y, visibility] or null`);
+        continue;
+      }
+      boundedNumberAt(point[0], -0.5, 1.5, `${pointPath}[0]`, errors);
+      boundedNumberAt(point[1], -0.5, 1.5, `${pointPath}[1]`, errors);
+      unitNumberAt(point[2], `${pointPath}[2]`, errors);
+    }
+  });
+}
+
 function validateAttempt(value: unknown, kind: AttemptKind, path: string, errors: ErrorList): void {
   const attempt = objectAt(value, path, errors);
   if (!attempt) return;
@@ -423,6 +569,16 @@ function validateAttempt(value: unknown, kind: AttemptKind, path: string, errors
   }
   if (attempt.client_motion !== undefined) {
     validateClientMotion(attempt.client_motion, `${path}.client_motion`, errors);
+  }
+  if (attempt.client_pose !== undefined) {
+    validateClientPose(attempt.client_pose, `${path}.client_pose`, errors);
+    try {
+      if (new TextEncoder().encode(JSON.stringify(attempt.client_pose)).byteLength > 16_384) {
+        errors.push(`${path}.client_pose must not exceed 16384 UTF-8 bytes`);
+      }
+    } catch {
+      errors.push(`${path}.client_pose must be serializable JSON`);
+    }
   }
 }
 
@@ -486,6 +642,13 @@ export function validateCreateAnalysisRequest(value: unknown): ContractValidatio
   }
   if (request.locale !== undefined) stringAt(request.locale, "request.locale", errors);
   if (request.time_zone !== undefined) stringAt(request.time_zone, "request.time_zone", errors);
+  try {
+    if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 98_304) {
+      errors.push("request must not exceed 98304 UTF-8 bytes");
+    }
+  } catch {
+    errors.push("request must be serializable JSON");
+  }
   return result(errors);
 }
 

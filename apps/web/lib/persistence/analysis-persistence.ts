@@ -48,6 +48,12 @@ export interface CreatePersistedJobInput {
   locale?: string;
   timeZone?: string;
   request: unknown;
+  requestHash: string;
+  poseEvidence?: Partial<Record<AttemptKind, {
+    evidence: unknown;
+    evidenceHash: string;
+  }>>;
+  evidenceDeleteAfter: string;
   assets: Record<AttemptKind, PersistedAssetInput>;
   now: string;
   retentionUntil: string;
@@ -65,6 +71,7 @@ export interface AnalysisJobRow {
   locale: string | null;
   time_zone: string | null;
   request_json: string;
+  request_sha256: string;
   result_object_key: string | null;
   error_code: string | null;
   error_message: string | null;
@@ -72,6 +79,22 @@ export interface AnalysisJobRow {
   upload_completed_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AnalysisClientEvidenceRow {
+  job_id: string;
+  attempt: AttemptKind;
+  evidence_json: string;
+  evidence_sha256: string;
+  delete_after: string;
+  created_at: string;
+  deleted_at: string | null;
+}
+
+export interface LoadedPoseEvidence {
+  evidence: unknown;
+  evidenceHash: string;
+  deleteAfter: string;
 }
 
 export interface AnalysisAssetRow {
@@ -117,12 +140,18 @@ const SELECT_ASSETS_BY_JOB = `
   SELECT * FROM analysis_assets WHERE job_id = ? ORDER BY attempt
 `;
 
+const SELECT_ACTIVE_CLIENT_EVIDENCE = `
+  SELECT * FROM analysis_client_evidence
+  WHERE job_id = ? AND deleted_at IS NULL
+  ORDER BY attempt
+`;
+
 const INSERT_JOB = `
   INSERT OR IGNORE INTO analysis_jobs (
     job_id, client_request_id, contract_version, state, progress_stage,
     progress_percent, progress_message, retain_video, locale, time_zone,
-    request_json, created_at, updated_at
-  ) VALUES (?, ?, ?, 'uploading', 'waiting_for_uploads', 0, ?, ?, ?, ?, ?, ?, ?)
+    request_json, request_sha256, created_at, updated_at
+  ) VALUES (?, ?, ?, 'uploading', 'waiting_for_uploads', 0, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 const INSERT_ASSET = `
@@ -138,6 +167,19 @@ const VERIFY_ASSET = `
   UPDATE analysis_assets
   SET upload_state = 'verified', uploaded_size_bytes = ?, uploaded_etag = ?, verified_at = ?
   WHERE asset_id = ? AND job_id = ? AND upload_state = 'pending'
+`;
+
+const INSERT_CLIENT_EVIDENCE = `
+  INSERT OR IGNORE INTO analysis_client_evidence (
+    job_id, attempt, evidence_json, evidence_sha256,
+    delete_after, created_at, deleted_at
+  ) VALUES (?, ?, ?, ?, ?, ?, NULL)
+`;
+
+const REDACT_EXPIRED_CLIENT_EVIDENCE = `
+  UPDATE analysis_client_evidence
+  SET evidence_json = 'null', deleted_at = ?
+  WHERE job_id = ? AND deleted_at IS NULL AND delete_after <= ?
 `;
 
 const REFRESH_UPLOAD_AUTHORIZATION = `
@@ -207,6 +249,7 @@ export class AnalysisPersistence {
       input.locale ?? null,
       input.timeZone ?? null,
       json(input.request),
+      input.requestHash,
       input.now,
       input.now,
     ).run();
@@ -215,6 +258,9 @@ export class AnalysisPersistence {
       .bind(input.clientRequestId)
       .first<AnalysisJobRow>();
     if (!job) throw new Error("analysis_job_not_persisted");
+    if (job.request_sha256 !== input.requestHash) {
+      throw new Error("analysis_idempotency_conflict");
+    }
 
     const statements = (["failed", "reference"] as const).map((attempt) => {
       const asset = input.assets[attempt];
@@ -233,6 +279,18 @@ export class AnalysisPersistence {
         input.now,
       );
     });
+    for (const attempt of ["failed", "reference"] as const) {
+      const pose = input.poseEvidence?.[attempt];
+      if (!pose) continue;
+      statements.push(this.db.prepare(INSERT_CLIENT_EVIDENCE).bind(
+        job.job_id,
+        attempt,
+        json(pose.evidence),
+        pose.evidenceHash,
+        input.evidenceDeleteAfter,
+        input.now,
+      ));
+    }
     await this.db.batch(statements);
 
     return this.getJob(job.job_id).then((persisted) => {
@@ -267,6 +325,34 @@ export class AnalysisPersistence {
       .bind(jobId)
       .all<AnalysisAssetRow>();
     return { job, assets: assetsByAttempt(results) };
+  }
+
+  async loadPoseEvidence(
+    jobId: string,
+  ): Promise<Partial<Record<AttemptKind, LoadedPoseEvidence>>> {
+    const { results } = await this.db.prepare(SELECT_ACTIVE_CLIENT_EVIDENCE)
+      .bind(jobId)
+      .all<AnalysisClientEvidenceRow>();
+    const evidence: Partial<Record<AttemptKind, LoadedPoseEvidence>> = {};
+    for (const row of results) {
+      try {
+        evidence[row.attempt] = {
+          evidence: JSON.parse(row.evidence_json) as unknown,
+          evidenceHash: row.evidence_sha256,
+          deleteAfter: row.delete_after,
+        };
+      } catch {
+        throw new Error("analysis_client_evidence_corrupt");
+      }
+    }
+    return evidence;
+  }
+
+  async redactExpiredPoseEvidence(jobId: string, now: string): Promise<number> {
+    const result = await this.db.prepare(REDACT_EXPIRED_CLIENT_EVIDENCE)
+      .bind(now, jobId, now)
+      .run();
+    return result.meta?.changes ?? 0;
   }
 
   async completeUploads(
@@ -340,6 +426,7 @@ export class AnalysisPersistence {
   }
 
   async deleteExpiredMedia(jobId: string, now: string): Promise<number> {
+    await this.redactExpiredPoseEvidence(jobId, now);
     const persisted = await this.getJob(jobId);
     if (!persisted) return 0;
     const expired = Object.values(persisted.assets).filter(

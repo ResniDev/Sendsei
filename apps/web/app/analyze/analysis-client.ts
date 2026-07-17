@@ -1,5 +1,6 @@
 import type {
   CaptureMetadata,
+  OnDevicePoseEvidence,
   OnDeviceVideoEvidence,
   CaptureQualityReport,
   CreateAnalysisRequest,
@@ -10,8 +11,8 @@ import type {
 export type ClipUploadMetadata = CaptureMetadata["video"];
 
 export type AnalysisFiles = {
-  failed: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence };
-  reference: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence };
+  failed: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence; pose: OnDevicePoseEvidence | null };
+  reference: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence; pose: OnDevicePoseEvidence | null };
 };
 
 export type AnalysisClientStage = "creating" | "uploading" | "finalizing";
@@ -55,6 +56,39 @@ function requestId(): string {
 type UploadReceipt = { asset_id: string; size_bytes: number; etag?: string };
 
 const MAX_TRANSIENT_ATTEMPTS = 3;
+
+export type UploadExecutionMode = "sequential" | "parallel";
+
+export type UploadCapabilities = {
+  formFactor: CaptureMetadata["device"]["form_factor"];
+  effectiveType?: string;
+  downlinkMbps?: number;
+  saveData?: boolean;
+  hardwareConcurrency?: number;
+  deviceMemoryGb?: number;
+};
+
+export function chooseUploadExecutionMode(capabilities: UploadCapabilities): UploadExecutionMode {
+  if (capabilities.formFactor !== "desktop") return "sequential";
+  if (capabilities.saveData !== false || capabilities.effectiveType !== "4g") return "sequential";
+  if (typeof capabilities.downlinkMbps !== "number" || capabilities.downlinkMbps < 5) return "sequential";
+  if (typeof capabilities.hardwareConcurrency !== "number" || capabilities.hardwareConcurrency < 4) return "sequential";
+  if (typeof capabilities.deviceMemoryGb === "number" && capabilities.deviceMemoryGb < 4) return "sequential";
+  return "parallel";
+}
+
+function uploadExecutionMode(formFactor: CaptureMetadata["device"]["form_factor"]): UploadExecutionMode {
+  type ConnectionInfo = { effectiveType?: string; downlink?: number; saveData?: boolean };
+  const phoneNavigator = navigator as Navigator & { connection?: ConnectionInfo; deviceMemory?: number };
+  return chooseUploadExecutionMode({
+    formFactor,
+    effectiveType: phoneNavigator.connection?.effectiveType,
+    downlinkMbps: phoneNavigator.connection?.downlink,
+    saveData: phoneNavigator.connection?.saveData,
+    hardwareConcurrency: phoneNavigator.hardwareConcurrency,
+    deviceMemoryGb: phoneNavigator.deviceMemory,
+  });
+}
 
 export function isTransientStatus(status: number) {
   return status === 408 || status === 425 || status === 429 || status >= 500;
@@ -185,6 +219,7 @@ export async function createAnalysisJob(
         capture: { captured_at: capturedAt, source: clips.failed.source, device, video: clips.failed.metadata },
         ...(clips.failed.quality ? { client_quality: clips.failed.quality } : {}),
         client_motion: clips.failed.motion,
+        ...(clips.failed.pose ? { client_pose: clips.failed.pose } : {}),
       },
       reference: {
         attempt: "reference",
@@ -192,6 +227,7 @@ export async function createAnalysisJob(
         capture: { captured_at: capturedAt, source: clips.reference.source, device, video: clips.reference.metadata },
         ...(clips.reference.quality ? { client_quality: clips.reference.quality } : {}),
         client_motion: clips.reference.motion,
+        ...(clips.reference.pose ? { client_pose: clips.reference.pose } : {}),
       },
     },
     consent: { analyze_video: true, retain_video: false },
@@ -222,10 +258,16 @@ export async function createAnalysisJob(
     onProgress("uploading", Math.round(((loaded.failed + loaded.reference) / totalBytes) * 100));
   };
   onProgress("uploading", 0);
-  const [failedReceipt, referenceReceipt] = await Promise.all([
-    uploadClip(job.upload_targets.failed, clips.failed.file, (bytes) => updateBytes("failed", bytes)),
-    uploadClip(job.upload_targets.reference, clips.reference.file, (bytes) => updateBytes("reference", bytes)),
-  ]);
+  const uploadFailed = () => uploadClip(job.upload_targets.failed, clips.failed.file, (bytes) => updateBytes("failed", bytes));
+  const uploadReference = () => uploadClip(job.upload_targets.reference, clips.reference.file, (bytes) => updateBytes("reference", bytes));
+  let failedReceipt: UploadReceipt;
+  let referenceReceipt: UploadReceipt;
+  if (uploadExecutionMode(device.form_factor) === "parallel") {
+    [failedReceipt, referenceReceipt] = await Promise.all([uploadFailed(), uploadReference()]);
+  } else {
+    failedReceipt = await uploadFailed();
+    referenceReceipt = await uploadReference();
+  }
 
   onProgress("finalizing", 100);
   const completeResponse = await fetchWithTransientRetry(`/api/analysis/jobs/${encodeURIComponent(job.job_id)}/uploads-complete`, {
