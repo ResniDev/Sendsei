@@ -4,13 +4,13 @@ Sendsei turns two fixed-camera bouldering clips—one failed attempt and one suc
 
 ## Current status
 
-The phone-first analysis groundwork is active. Capture, direct-upload handoff, durable job status, shared contracts, grounded OpenAI review generation, and a complete manual sample are available without running the computer-vision pipeline in the browser.
+The phone-first analysis groundwork is active. Capture, local camera-quality checks, resilient direct-upload handoff, durable job status, shared contracts, synchronized real-video review playback, grounded OpenAI review generation, and deterministic CV groundwork are available without requiring a PC.
 
-- `apps/web`: phone capture, analysis facade, grounded review service, and review UI
+- `apps/web`: phone capture, D1/R2 ingestion groundwork, analysis facade, grounded review service, and synchronized review UI
 - `packages/contracts`: versioned mobile job/evidence contracts and runtime validation
 - `packages/fixtures`: manual sample evidence and expected review
-- `services/cv`: reserved for Gabo; intentionally untouched
-- `infra`: reserved for Gabo; intentionally untouched
+- `services/cv`: authoritative OpenCV media checks, deterministic frame sampling, and MediaPipe pose extraction with explicit abstention
+- `infra`: still reserved for deployment-specific worker and secret configuration
 
 ## Run locally
 
@@ -21,7 +21,7 @@ npm install --prefix apps/web
 npm run dev
 ```
 
-Open the local address printed by the app. `/analyze` is the real phone capture flow. It keeps clips on-device until the configured worker returns direct-upload targets. The sample review uses synthetic visual stages until the consented demo videos are added.
+Open the local address printed by the app. `/analyze` is the real phone capture flow. It keeps clips on-device until the configured worker returns direct-upload targets. `/review` uses the manual fixture, while completed jobs render their actual signed video sources and only the landmarks supplied by the CV worker.
 
 ## Validate
 

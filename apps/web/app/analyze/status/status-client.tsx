@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "./status.module.css";
 
 type ViewState = "working" | "paused" | "insufficient" | "failed" | "invalid";
+type PollResult = "ok" | "retry" | "terminal" | "skipped";
 
 type JobShape = {
   state?: string;
@@ -26,6 +27,8 @@ const STAGES: Record<string, { percent: number; title: string; detail: string }>
   reviewing: { percent: 91, title: "Grounding your cue", detail: "Checking that the coaching cue is supported by visible evidence." },
   grounding_review: { percent: 91, title: "Grounding your cue", detail: "Checking that the coaching cue is supported by visible evidence." },
 };
+
+const RETRY_DELAYS = [4_000, 8_000, 15_000, 30_000];
 
 function unwrapJob(value: unknown): JobShape | null {
   if (!value || typeof value !== "object") return null;
@@ -53,15 +56,17 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
   const timerRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const terminalRef = useRef(false);
+  const pollingRunRef = useRef(0);
+  const failureCountRef = useRef(0);
 
   const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) window.clearInterval(timerRef.current);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
   }, []);
 
-  const poll = useCallback(async () => {
-    if (!validJobId || terminalRef.current || document.visibilityState === "hidden") return;
-    abortRef.current?.abort();
+  const poll = useCallback(async (): Promise<PollResult> => {
+    if (!validJobId || terminalRef.current) return "terminal";
+    if (document.visibilityState === "hidden" || !navigator.onLine) return "skipped";
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -73,16 +78,25 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
       });
       if (!response.ok) {
         if (response.status === 404) {
+          failureCountRef.current += 1;
+          if (failureCountRef.current < 3) return "retry";
           terminalRef.current = true;
           setView("failed");
           setMessage("This analysis job could not be found. Start a new comparison from the clips on your phone.");
-          return;
+          return "terminal";
         }
-        throw new Error("status unavailable");
+        if (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500) {
+          throw new Error("status unavailable");
+        }
+        terminalRef.current = true;
+        setView("failed");
+        setMessage("We could not check this analysis. Open it again from your clips or start a new comparison.");
+        return "terminal";
       }
 
       const job = unwrapJob(await response.json());
       if (!job) throw new Error("invalid status");
+      failureCountRef.current = 0;
       setNetworkIssue(false);
       const state = (job.state || job.status || "").toLowerCase();
       const currentStage = jobStage(job).toLowerCase();
@@ -91,14 +105,14 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
         terminalRef.current = true;
         sessionStorage.setItem("sendsei:last-complete-job", jobId);
         window.location.replace(`/review?job_id=${encodeURIComponent(jobId)}`);
-        return;
+        return "terminal";
       }
 
       if (state === "insufficient_evidence" || currentStage === "insufficient_evidence") {
         terminalRef.current = true;
         setView("insufficient");
         setMessage(job.error?.message || job.progress?.message || "The clips do not show enough reliable detail for an honest comparison.");
-        return;
+        return "terminal";
       }
 
       if (state === "failed") {
@@ -110,7 +124,7 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
           setView("failed");
           setMessage(job.error?.message || "The analysis stopped before a review could be produced.");
         }
-        return;
+        return "terminal";
       }
 
       const fallback = STAGES[currentStage] ?? STAGES[state] ?? STAGES.queued;
@@ -118,39 +132,86 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
       setPercent(safePercent(job, fallback.percent));
       setMessage(job.progress?.message || "");
       setView("working");
+      return "ok";
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (error instanceof DOMException && error.name === "AbortError") return "skipped";
+      failureCountRef.current += 1;
       setNetworkIssue(true);
+      return "retry";
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
   }, [jobId, validJobId]);
 
   useEffect(() => {
     if (!validJobId) return;
-    const startPolling = () => {
+    let disposed = false;
+
+    const stopPolling = () => {
+      pollingRunRef.current += 1;
       clearTimer();
-      void poll();
-      timerRef.current = window.setInterval(() => void poll(), 2500);
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
+
+    const startPolling = () => {
+      stopPolling();
+      if (disposed || terminalRef.current || document.visibilityState === "hidden" || !navigator.onLine) return;
+      const run = pollingRunRef.current;
+      const tick = async () => {
+        const result = await poll();
+        if (disposed || run !== pollingRunRef.current || result === "terminal") return;
+        if (result === "skipped") return;
+        const delay = result === "retry"
+          ? RETRY_DELAYS[Math.min(failureCountRef.current - 1, RETRY_DELAYS.length - 1)]
+          : 2_500;
+        timerRef.current = window.setTimeout(() => void tick(), delay);
+      };
+      void tick();
+    };
+
     startPolling();
     const reconcileVisibility = () => {
       if (document.visibilityState === "hidden") {
-        clearTimer();
-        abortRef.current?.abort();
+        stopPolling();
         setView((current) => current === "working" ? "paused" : current);
       } else {
-        setView((current) => current === "paused" ? "working" : current);
-        startPolling();
+        if (navigator.onLine) {
+          setView((current) => current === "paused" ? "working" : current);
+          startPolling();
+        }
       }
     };
+    const handleOffline = () => {
+      stopPolling();
+      setNetworkIssue(true);
+      setView((current) => current === "working" ? "paused" : current);
+    };
+    const handleOnline = () => {
+      failureCountRef.current = 0;
+      setNetworkIssue(false);
+      setView((current) => current === "paused" ? "working" : current);
+      startPolling();
+    };
+    const handlePageShow = () => {
+      if (document.visibilityState !== "hidden" && navigator.onLine) startPolling();
+    };
     document.addEventListener("visibilitychange", reconcileVisibility);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("pageshow", handlePageShow);
     return () => {
+      disposed = true;
       document.removeEventListener("visibilitychange", reconcileVisibility);
-      clearTimer();
-      abortRef.current?.abort();
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("pageshow", handlePageShow);
+      stopPolling();
     };
   }, [clearTimer, poll, validJobId]);
 
   const stageCopy = STAGES[stage] ?? STAGES.queued;
+  const pausedForConnection = view === "paused" && networkIssue;
 
   return (
     <main className={styles.page}>
@@ -171,13 +232,13 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
 
         {(view === "working" || view === "paused") && (
           <>
-            <p className={styles.eyebrow}>{view === "paused" ? "Paused on this screen" : "Evidence-first analysis"}</p>
-            <h1>{view === "paused" ? "Analysis continues safely." : stageCopy.title}</h1>
-            <p className={styles.lede}>{view === "paused" ? "We stopped checking while this page was in the background. Progress will reconcile when you return." : message || stageCopy.detail}</p>
+            <p className={styles.eyebrow}>{pausedForConnection ? "Waiting for connection" : view === "paused" ? "Paused on this screen" : "Evidence-first analysis"}</p>
+            <h1>{pausedForConnection ? "Your analysis is still safe." : view === "paused" ? "Analysis continues safely." : stageCopy.title}</h1>
+            <p className={styles.lede}>{pausedForConnection ? "Reconnect this phone and we will check progress automatically." : view === "paused" ? "We stopped checking while this page was in the background. Progress will reconcile when you return." : message || stageCopy.detail}</p>
             <div className={styles.progressTrack} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} aria-label="Analysis progress">
               <span style={{ width: `${percent}%` }} />
             </div>
-            <div className={styles.progressMeta}><strong>{Math.round(percent)}%</strong><span>{networkIssue ? "Connection interrupted - retrying" : "You can keep this page open on your phone"}</span></div>
+            <div className={styles.progressMeta}><strong>{Math.round(percent)}%</strong><span>{networkIssue ? "We will reconnect automatically" : "You can leave and return to this page"}</span></div>
             <ol className={styles.steps}>
               <li data-active={percent < 35}>Validate clips</li>
               <li data-active={percent >= 35 && percent < 78}>Read movement</li>
@@ -202,7 +263,7 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
             <h1>Your review was not created.</h1>
             <p className={styles.lede}>{message}</p>
             <div className={styles.actionRow}>
-              <button className={styles.primaryAction} type="button" onClick={() => { terminalRef.current = false; setView("working"); setNetworkIssue(false); void poll(); }}>Check again</button>
+              <button className={styles.primaryAction} type="button" onClick={() => window.location.reload()}>Check again</button>
               <Link className={styles.secondaryAction} href="/analyze">Start over</Link>
             </div>
           </>

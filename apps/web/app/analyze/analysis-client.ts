@@ -53,7 +53,70 @@ function requestId(): string {
 
 type UploadReceipt = { asset_id: string; size_bytes: number; etag?: string };
 
-function uploadClip(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
+const MAX_TRANSIENT_ATTEMPTS = 3;
+
+export function isTransientStatus(status: number) {
+  return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+export function retryDelay(attempt: number, retryAfter?: string | null) {
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const fromHeader = Number.isFinite(seconds)
+      ? seconds * 1000
+      : Date.parse(retryAfter) - Date.now();
+    if (Number.isFinite(fromHeader) && fromHeader > 0) return Math.min(10_000, fromHeader);
+  }
+  const base = Math.min(4_000, 700 * (2 ** attempt));
+  return base + Math.round(Math.random() * 250);
+}
+
+function wait(milliseconds: number) {
+  return new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
+}
+
+function readyToTransfer() {
+  return navigator.onLine && document.visibilityState !== "hidden";
+}
+
+async function waitForTransferWindow() {
+  if (readyToTransfer()) return;
+  await new Promise<void>((resolve) => {
+    const cleanup = () => {
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+    const check = () => {
+      if (!readyToTransfer()) return;
+      cleanup();
+      resolve();
+    };
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+  });
+}
+
+async function fetchWithTransientRetry(input: RequestInfo | URL, init: RequestInit) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
+    await waitForTransferWindow();
+    try {
+      const response = await fetch(input, init);
+      if (!isTransientStatus(response.status) || attempt === MAX_TRANSIENT_ATTEMPTS - 1) return response;
+      await wait(retryDelay(attempt, response.headers.get("retry-after")));
+    } catch (error) {
+      lastError = error;
+      if (attempt === MAX_TRANSIENT_ATTEMPTS - 1) throw error;
+      await waitForTransferWindow();
+      await wait(retryDelay(attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("The connection was interrupted.");
+}
+
+type UploadAttemptError = Error & { retryable?: boolean; retryAfter?: string | null };
+
+function uploadClipOnce(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
   if (target.method !== "PUT") {
     throw new Error("This resumable upload plan is not supported by the current phone client yet. Your clips remain on this device.");
   }
@@ -62,11 +125,18 @@ function uploadClip(target: ResumableUploadTarget, file: File, onBytes: (loaded:
     request.open("PUT", target.upload_url);
     Object.entries(target.headers).forEach(([name, value]) => request.setRequestHeader(name, value));
     request.upload.onprogress = (event) => onBytes(event.lengthComputable ? Math.min(file.size, event.loaded) : 0);
-    request.onerror = () => reject(new Error("A clip could not be uploaded. Check your connection and retry; the local file selection was not removed."));
+    request.onerror = () => {
+      const error: UploadAttemptError = new Error("A clip could not be uploaded. Check your connection and retry; the local file selection was not removed.");
+      error.retryable = true;
+      reject(error);
+    };
     request.onabort = () => reject(new Error("The upload stopped before it finished. Your clips remain selected on this device."));
     request.onload = () => {
       if (request.status < 200 || request.status >= 300) {
-        reject(new Error("A clip could not be uploaded. Check your connection and retry; the local file selection was not removed."));
+        const error: UploadAttemptError = new Error("A clip could not be uploaded. Check your connection and retry; the local file selection was not removed.");
+        error.retryable = isTransientStatus(request.status);
+        error.retryAfter = request.getResponseHeader("retry-after");
+        reject(error);
         return;
       }
       onBytes(file.size);
@@ -75,6 +145,24 @@ function uploadClip(target: ResumableUploadTarget, file: File, onBytes: (loaded:
     };
     request.send(file);
   });
+}
+
+async function uploadClip(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
+    await waitForTransferWindow();
+    onBytes(0);
+    try {
+      return await uploadClipOnce(target, file, onBytes);
+    } catch (error) {
+      lastError = error;
+      const uploadError = error as UploadAttemptError;
+      if (!uploadError.retryable || attempt === MAX_TRANSIENT_ATTEMPTS - 1) throw error;
+      await waitForTransferWindow();
+      await wait(retryDelay(attempt, uploadError.retryAfter));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("The upload was interrupted.");
 }
 
 export async function createAnalysisJob(
@@ -109,7 +197,7 @@ export async function createAnalysisJob(
   };
 
   onProgress("creating");
-  const createResponse = await fetch("/api/analysis/jobs", {
+  const createResponse = await fetchWithTransientRetry("/api/analysis/jobs", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -137,7 +225,7 @@ export async function createAnalysisJob(
   ]);
 
   onProgress("finalizing", 100);
-  const completeResponse = await fetch(`/api/analysis/jobs/${encodeURIComponent(job.job_id)}/uploads-complete`, {
+  const completeResponse = await fetchWithTransientRetry(`/api/analysis/jobs/${encodeURIComponent(job.job_id)}/uploads-complete`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-sendsei-session": sessionId },
     body: JSON.stringify({
