@@ -1,4 +1,4 @@
-import type { AttemptKind, CvEvidence, Review } from "./index";
+import type { AnalysisMode, AttemptKind, CvEvidence, Review } from "./index";
 
 export const ANALYSIS_JOB_CONTRACT_VERSION = "0.1.0" as const;
 export type AnalysisJobContractVersion = typeof ANALYSIS_JOB_CONTRACT_VERSION;
@@ -19,6 +19,7 @@ export type AnalysisProgressStage =
   | "tracking_holds"
   | "segmenting_moves"
   | "comparing_attempts"
+  | "analyzing_attempt"
   | "grounding_review"
   | "complete";
 
@@ -176,7 +177,8 @@ export interface AnalysisAttemptInput {
 export interface CreateAnalysisRequest {
   contract_version: AnalysisJobContractVersion;
   client_request_id: string;
-  attempts: Record<AttemptKind, AnalysisAttemptInput>;
+  analysis_mode?: AnalysisMode;
+  attempts: { failed: AnalysisAttemptInput; reference?: AnalysisAttemptInput };
   consent: {
     analyze_video: true;
     retain_video: boolean;
@@ -200,7 +202,8 @@ export interface CreateAnalysisResponse {
   job_id: string;
   state: "queued" | "uploading";
   created_at: string;
-  upload_targets: Record<AttemptKind, ResumableUploadTarget>;
+  analysis_mode?: AnalysisMode;
+  upload_targets: { failed: ResumableUploadTarget; reference?: ResumableUploadTarget };
   status_url: string;
 }
 
@@ -213,8 +216,8 @@ export interface UploadReceipt {
 export interface CompleteAnalysisUploadsRequest {
   contract_version: AnalysisJobContractVersion;
   client_request_id: string;
-  asset_ids: Record<AttemptKind, string>;
-  upload_receipts: Record<AttemptKind, UploadReceipt>;
+  asset_ids: { failed: string; reference?: string };
+  upload_receipts: { failed: UploadReceipt; reference?: UploadReceipt };
 }
 
 export interface AnalysisProgress {
@@ -251,7 +254,7 @@ export interface AnalysisJob {
 export interface AnalysisEvidenceInput {
   contract_version: AnalysisJobContractVersion;
   job_id: string;
-  attempts: Record<AttemptKind, AnalysisAttemptInput>;
+  attempts: { failed: AnalysisAttemptInput; reference?: AnalysisAttemptInput };
   received_at: string;
 }
 
@@ -277,7 +280,7 @@ const JOB_STATES: readonly AnalysisJobState[] = [
 ];
 const PROGRESS_STAGES: readonly AnalysisProgressStage[] = [
   "waiting_for_uploads", "validating_capture", "extracting_frames", "detecting_pose",
-  "tracking_holds", "segmenting_moves", "comparing_attempts", "grounding_review", "complete",
+  "tracking_holds", "segmenting_moves", "comparing_attempts", "analyzing_attempt", "grounding_review", "complete",
 ];
 const ERROR_CODES: readonly AnalysisJobError["code"][] = [
   "upload_incomplete", "unsupported_video", "capture_quality_too_low", "analysis_failed", "review_failed",
@@ -586,7 +589,7 @@ function validateAttempts(value: unknown, path: string, errors: ErrorList): void
   const attempts = objectAt(value, path, errors);
   if (!attempts) return;
   validateAttempt(attempts.failed, "failed", `${path}.failed`, errors);
-  validateAttempt(attempts.reference, "reference", `${path}.reference`, errors);
+  if (attempts.reference !== undefined) validateAttempt(attempts.reference, "reference", `${path}.reference`, errors);
   if (attempts.failed && attempts.reference) {
     const failed = attempts.failed as JsonObject;
     const reference = attempts.reference as JsonObject;
@@ -613,7 +616,9 @@ function validateGroundingReferences(evidence: CvEvidence, review: Review): Cont
 
   requireId("phase_id", review.first_divergence.phase_id, phaseIds);
   requireId("frame_id", review.first_divergence.failed_frame_id, frameIds);
-  requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  if (review.first_divergence.reference_frame_id) {
+    requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  }
   review.first_divergence.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
   review.timeline_marks.forEach((mark) => {
     requireId("phase_id", mark.phase_id, phaseIds);
@@ -635,6 +640,11 @@ export function validateCreateAnalysisRequest(value: unknown): ContractValidatio
   validateVersion(request, errors);
   stringAt(request.client_request_id, "request.client_request_id", errors);
   validateAttempts(request.attempts, "request.attempts", errors);
+  const mode = request.analysis_mode ?? "comparison";
+  enumAt(mode, ["standalone", "comparison"], "request.analysis_mode", errors);
+  const attempts = request.attempts as JsonObject | undefined;
+  if (mode === "comparison" && !attempts?.reference) errors.push("request.attempts.reference is required for comparison mode");
+  if (mode === "standalone" && attempts?.reference !== undefined) errors.push("request.attempts.reference must be omitted for standalone mode");
   const consent = objectAt(request.consent, "request.consent", errors);
   if (consent) {
     if (consent.analyze_video !== true) errors.push("request.consent.analyze_video must be true");
@@ -683,7 +693,7 @@ export function validateCreateAnalysisResponse(value: unknown): ContractValidati
   const targets = objectAt(response.upload_targets, "response.upload_targets", errors);
   if (targets) {
     validateUploadTarget(targets.failed, "failed", "response.upload_targets.failed", errors);
-    validateUploadTarget(targets.reference, "reference", "response.upload_targets.reference", errors);
+    if (targets.reference !== undefined) validateUploadTarget(targets.reference, "reference", "response.upload_targets.reference", errors);
   }
   return result(errors);
 }
@@ -699,8 +709,11 @@ export function validateCompleteAnalysisUploadsRequest(value: unknown): Contract
 
   for (const kind of ["failed", "reference"] as const) {
     const assetId = assetIds ? assetIds[kind] : undefined;
-    if (assetIds) stringAt(assetId, `upload_completion.asset_ids.${kind}`, errors);
-    const receipt = receipts ? objectAt(receipts[kind], `upload_completion.upload_receipts.${kind}`, errors) : undefined;
+    if (assetIds && (kind === "failed" || assetId !== undefined)) stringAt(assetId, `upload_completion.asset_ids.${kind}`, errors);
+    const receiptValue = receipts ? receipts[kind] : undefined;
+    const receipt = receipts && (kind === "failed" || receiptValue !== undefined)
+      ? objectAt(receiptValue, `upload_completion.upload_receipts.${kind}`, errors)
+      : undefined;
     if (receipt) {
       stringAt(receipt.asset_id, `upload_completion.upload_receipts.${kind}.asset_id`, errors);
       positiveNumberAt(receipt.size_bytes, `upload_completion.upload_receipts.${kind}.size_bytes`, errors, true);
@@ -709,6 +722,9 @@ export function validateCompleteAnalysisUploadsRequest(value: unknown): Contract
         errors.push(`upload_completion.upload_receipts.${kind}.asset_id must match upload_completion.asset_ids.${kind}`);
       }
     }
+  }
+  if (assetIds && receipts && Boolean(assetIds.reference) !== Boolean(receipts.reference)) {
+    errors.push("upload_completion reference asset and receipt must either both be present or both be omitted");
   }
   if (assetIds && typeof assetIds.failed === "string" && assetIds.failed === assetIds.reference) {
     errors.push("upload_completion.asset_ids must be distinct");

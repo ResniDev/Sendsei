@@ -275,6 +275,7 @@ function ClipCard({
 }
 
 export function AnalyzeCapture() {
+  const [mode, setMode] = useState<"standalone" | "comparison">("standalone");
   const [failed, setFailed] = useState<Clip | null>(null);
   const [reference, setReference] = useState<Clip | null>(null);
   const [pendingInspections, setPendingInspections] = useState<Record<Slot, number>>({ failed: 0, reference: 0 });
@@ -378,12 +379,13 @@ export function AnalyzeCapture() {
     setDraftMessage("Local draft cleared.");
   };
 
-  const duplicate = Boolean(failed && reference && clipFingerprint(failed) === clipFingerprint(reference));
+  const duplicate = Boolean(mode === "comparison" && failed && reference && clipFingerprint(failed) === clipFingerprint(reference));
   const inspecting = pendingInspections.failed + pendingInspections.reference > 0;
-  const ready = Boolean(failed && reference && !failed.errors.length && !reference.errors.length && !duplicate && !inspecting);
+  const ready = Boolean(failed && !failed.errors.length && !duplicate && !inspecting
+    && (mode === "standalone" || (reference && !reference.errors.length)));
 
   const startAnalysis = async () => {
-    if (!failed || !reference || !ready || transferActiveRef.current) return;
+    if (!failed || !ready || transferActiveRef.current) return;
     transferActiveRef.current = true;
     setAnalysisError("");
     setUploadPercent(0);
@@ -406,10 +408,10 @@ export function AnalyzeCapture() {
     }
 
     try {
-      if (!failed.motion || !reference.motion) throw new Error("Movement evidence is missing. Reselect both clips so this phone can analyze them.");
+      if (!failed.motion || (mode === "comparison" && !reference?.motion)) throw new Error(mode === "comparison" ? "Movement evidence is missing. Reselect both clips so this phone can analyze them." : "Movement evidence is missing. Reselect the clip so this phone can analyze it.");
       const job = await createAnalysisJob(sessionId, {
         failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality, motion: failed.motion, pose: failed.pose },
-        reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion, pose: reference.pose },
+        ...(mode === "comparison" && reference?.motion ? { reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion, pose: reference.pose } } : {}),
       }, (stage, percent) => {
         setAnalysisStage(stage);
         if (typeof percent === "number") setUploadPercent(percent);
@@ -420,11 +422,11 @@ export function AnalyzeCapture() {
           createdAt: new Date().toISOString(),
           upload_ids: {
             failed: createdJob.upload_targets.failed.asset_id,
-            reference: createdJob.upload_targets.reference.asset_id,
+            ...(createdJob.upload_targets.reference ? { reference: createdJob.upload_targets.reference.asset_id } : {}),
           },
           clips: {
             failed: fileFingerprint(failed.file),
-            reference: fileFingerprint(reference.file),
+            ...(mode === "comparison" && reference ? { reference: fileFingerprint(reference.file) } : {}),
           },
         }));
       });
@@ -450,9 +452,9 @@ export function AnalyzeCapture() {
   const actionLabel = analysisStage === "creating"
     ? "Starting analysis..."
     : analysisStage === "uploading"
-      ? `Uploading both clips… ${uploadPercent}%`
+      ? `Uploading ${mode === "comparison" ? "both clips" : "attempt"}… ${uploadPercent}%`
       : analysisStage === "finalizing"
-        ? "Preparing comparison..."
+        ? mode === "comparison" ? "Preparing comparison..." : "Preparing game review..."
         : analysisStage === "error"
           ? "Retry analysis"
           : "Start analysis";
@@ -472,9 +474,18 @@ export function AnalyzeCapture() {
         </nav>
 
         <section className={styles.intro}>
-          <p className={styles.eyebrow}>Phone-first comparison</p>
+          <p className={styles.eyebrow}>Phone-first game review</p>
           <h1>Film at the wall.<br />Review on your phone.</h1>
-          <p>Record or choose two clips of the same climb. Nothing leaves this device until you start the analysis.</p>
+          <p>Analyze one attempt on its own, or add a successful send for a direct comparison. Nothing leaves this device until you start.</p>
+        </section>
+
+        <section className={styles.modePicker} aria-label="Analysis type">
+          <button type="button" data-active={mode === "standalone"} onClick={() => setMode("standalone")} disabled={starting}>
+            <strong>Game review</strong><span>One attempt · no successful send needed</span>
+          </button>
+          <button type="button" data-active={mode === "comparison"} onClick={() => setMode("comparison")} disabled={starting}>
+            <strong>Compare sends</strong><span>Attempt + successful reference</span>
+          </button>
         </section>
 
         <aside className={styles.cameraGuide} aria-label="Camera setup guidance">
@@ -493,7 +504,7 @@ export function AnalyzeCapture() {
             <p className={styles.restoring}>Resume safely by reselecting: {expectedDrafts.map((draft) => draft.name).join(" and ")}.</p>
           )}
           <ClipCard slot="failed" title="Your attempt" description="The attempt you want to understand" clip={failed} busy={pendingInspections.failed > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />
-          <ClipCard slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={pendingInspections.reference > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />
+          {mode === "comparison" && <ClipCard slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={pendingInspections.reference > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />}
         </div>
 
         {duplicate && <p className={styles.duplicateWarning} role="alert">These appear to be the same file. Choose a different reference send.</p>}
@@ -513,8 +524,8 @@ export function AnalyzeCapture() {
 
       <div className={styles.bottomBar}>
         <div>
-          <strong>{starting ? "Keep this page open" : ready ? "Both clips are ready" : "Add two valid clips"}</strong>
-          <span>{analysisStage === "uploading" ? `${uploadPercent}% securely uploaded` : starting ? "Large phone videos can take a moment" : online ? "Candidate holds are compared after upload" : "Reconnect before starting analysis"}</span>
+          <strong>{starting ? "Keep this page open" : ready ? mode === "comparison" ? "Both clips are ready" : "Your attempt is ready" : mode === "comparison" ? "Add two valid clips" : "Add one valid attempt"}</strong>
+          <span>{analysisStage === "uploading" ? `${uploadPercent}% securely uploaded` : starting ? "Large phone videos can take a moment" : online ? mode === "comparison" ? "Candidate holds are compared after upload" : "Key moments and candidate transitions are reviewed after upload" : "Reconnect before starting analysis"}</span>
         </div>
         <button type="button" onClick={startAnalysis} disabled={!ready || !online || starting}>
           {actionLabel}

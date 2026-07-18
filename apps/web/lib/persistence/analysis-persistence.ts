@@ -54,7 +54,7 @@ export interface CreatePersistedJobInput {
     evidenceHash: string;
   }>>;
   evidenceDeleteAfter: string;
-  assets: Record<AttemptKind, PersistedAssetInput>;
+  assets: { failed: PersistedAssetInput; reference?: PersistedAssetInput };
   now: string;
   retentionUntil: string;
 }
@@ -119,7 +119,7 @@ export interface AnalysisAssetRow {
 
 export interface PersistedJob {
   job: AnalysisJobRow;
-  assets: Record<AttemptKind, AnalysisAssetRow>;
+  assets: { failed: AnalysisAssetRow; reference?: AnalysisAssetRow };
 }
 
 export interface UploadReceiptInput {
@@ -216,11 +216,11 @@ function normalizeEtag(value: string): string {
   return value.trim().replace(/^W\//, "").replace(/^\"|\"$/g, "");
 }
 
-function assetsByAttempt(rows: AnalysisAssetRow[]): Record<AttemptKind, AnalysisAssetRow> {
+function assetsByAttempt(rows: AnalysisAssetRow[]): { failed: AnalysisAssetRow; reference?: AnalysisAssetRow } {
   const failed = rows.find((row) => row.attempt === "failed");
   const reference = rows.find((row) => row.attempt === "reference");
-  if (!failed || !reference) throw new Error("analysis_assets_incomplete");
-  return { failed, reference };
+  if (!failed) throw new Error("analysis_assets_incomplete");
+  return { failed, ...(reference ? { reference } : {}) };
 }
 
 export class AnalysisPersistence {
@@ -233,10 +233,10 @@ export class AnalysisPersistence {
   }
 
   async createJob(input: CreatePersistedJobInput): Promise<PersistedJob> {
-    if (input.assets.failed.attempt !== "failed" || input.assets.reference.attempt !== "reference") {
+    if (input.assets.failed.attempt !== "failed" || (input.assets.reference && input.assets.reference.attempt !== "reference")) {
       throw new Error("analysis_asset_attempt_mismatch");
     }
-    if (input.assets.failed.assetId === input.assets.reference.assetId) {
+    if (input.assets.reference && input.assets.failed.assetId === input.assets.reference.assetId) {
       throw new Error("analysis_asset_ids_must_be_distinct");
     }
 
@@ -244,7 +244,7 @@ export class AnalysisPersistence {
       input.jobId,
       input.clientRequestId,
       input.contractVersion,
-      "Waiting for both private video uploads.",
+      input.assets.reference ? "Waiting for both private video uploads." : "Waiting for the private attempt upload.",
       input.retainVideo ? 1 : 0,
       input.locale ?? null,
       input.timeZone ?? null,
@@ -262,8 +262,9 @@ export class AnalysisPersistence {
       throw new Error("analysis_idempotency_conflict");
     }
 
-    const statements = (["failed", "reference"] as const).map((attempt) => {
-      const asset = input.assets[attempt];
+    const attemptKinds: AttemptKind[] = input.assets.reference ? ["failed", "reference"] : ["failed"];
+    const statements = attemptKinds.map((attempt) => {
+      const asset = input.assets[attempt]!;
       return this.db.prepare(INSERT_ASSET).bind(
         asset.assetId,
         job.job_id,
@@ -279,7 +280,7 @@ export class AnalysisPersistence {
         input.now,
       );
     });
-    for (const attempt of ["failed", "reference"] as const) {
+    for (const attempt of attemptKinds) {
       const pose = input.poseEvidence?.[attempt];
       if (!pose) continue;
       statements.push(this.db.prepare(INSERT_CLIENT_EVIDENCE).bind(
@@ -357,16 +358,18 @@ export class AnalysisPersistence {
 
   async completeUploads(
     jobId: string,
-    receipts: Record<AttemptKind, UploadReceiptInput>,
+    receipts: { failed: UploadReceiptInput; reference?: UploadReceiptInput },
     now: string,
   ): Promise<PersistedJob> {
     const persisted = await this.getJob(jobId);
     if (!persisted) throw new Error("analysis_job_not_found");
     if (persisted.job.state !== "uploading") return persisted;
 
-    const verified = await Promise.all((["failed", "reference"] as const).map(async (attempt) => {
-      const asset = persisted.assets[attempt];
+    const attemptKinds: AttemptKind[] = persisted.assets.reference ? ["failed", "reference"] : ["failed"];
+    const verified = await Promise.all(attemptKinds.map(async (attempt) => {
+      const asset = persisted.assets[attempt]!;
       const receipt = receipts[attempt];
+      if (!receipt) throw new Error(`analysis_${attempt}_receipt_missing`);
       if (receipt.assetId !== asset.asset_id) throw new Error(`analysis_${attempt}_asset_mismatch`);
 
       const object = await this.uploads.head(asset.object_key);
@@ -405,14 +408,16 @@ export class AnalysisPersistence {
 
   async refreshUploadAuthorizations(
     jobId: string,
-    authorizations: Record<AttemptKind, { tokenHash: string; expiresAt: string }>,
+    authorizations: { failed: { tokenHash: string; expiresAt: string }; reference?: { tokenHash: string; expiresAt: string } },
   ): Promise<PersistedJob> {
     const persisted = await this.getJob(jobId);
     if (!persisted) throw new Error("analysis_job_not_found");
     if (persisted.job.state !== "uploading") throw new Error("analysis_uploads_already_finalized");
-    await this.db.batch((["failed", "reference"] as const).map((attempt) => {
-      const asset = persisted.assets[attempt];
+    const attemptKinds: AttemptKind[] = persisted.assets.reference ? ["failed", "reference"] : ["failed"];
+    await this.db.batch(attemptKinds.map((attempt) => {
+      const asset = persisted.assets[attempt]!;
       const authorization = authorizations[attempt];
+      if (!authorization) throw new Error(`analysis_${attempt}_authorization_missing`);
       return this.db.prepare(REFRESH_UPLOAD_AUTHORIZATION).bind(
         authorization.tokenHash,
         authorization.expiresAt,

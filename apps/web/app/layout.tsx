@@ -7,7 +7,7 @@ export const metadata: Metadata = {
     template: "%s · Sendsei",
   },
   description:
-    "Evidence-grounded bouldering review that compares a failed attempt with a successful reference.",
+    "Phone-first bouldering game review for one attempt, with optional successful-send comparison.",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",

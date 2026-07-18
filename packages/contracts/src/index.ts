@@ -1,5 +1,6 @@
 export type EvidenceQuality = "high" | "medium" | "low" | "insufficient";
 export type AttemptKind = "failed" | "reference";
+export type AnalysisMode = "standalone" | "comparison";
 export type Limb = "left_hand" | "right_hand" | "left_foot" | "right_foot";
 
 export interface Point {
@@ -57,7 +58,7 @@ export interface DivergenceCandidate {
   id: string;
   phase_id: string;
   failed_metric_ids: string[];
-  reference_metric_ids: string[];
+  reference_metric_ids?: string[];
   reason: string;
   evidence_quality: EvidenceQuality;
 }
@@ -80,7 +81,7 @@ export interface CvEvidence {
     name: string;
     holds: Hold[];
   };
-  attempts: Record<AttemptKind, Attempt>;
+  attempts: { failed: Attempt; reference?: Attempt };
   divergence_candidates: DivergenceCandidate[];
   evidence_frames: EvidenceFrame[];
   limitations: string[];
@@ -98,11 +99,12 @@ export interface TimelineMark {
 
 export interface Review {
   contract_version: "0.1.0";
+  analysis_mode?: AnalysisMode;
   summary: string;
   first_divergence: {
     phase_id: string;
     failed_frame_id: string;
-    reference_frame_id: string;
+    reference_frame_id?: string;
     observation: string;
     inference: string;
     evidence_quality: EvidenceQuality;
@@ -143,7 +145,9 @@ export function validateReviewReferences(
 
   requireId("phase_id", review.first_divergence.phase_id, phaseIds);
   requireId("frame_id", review.first_divergence.failed_frame_id, frameIds);
-  requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  if (review.first_divergence.reference_frame_id) {
+    requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  }
   review.first_divergence.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
 
   review.timeline_marks.forEach((mark) => {

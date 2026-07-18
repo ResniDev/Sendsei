@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { validateGroundedReviewOutput } from "../../../packages/contracts/src/analysis.ts";
-import { createMotionGroundedReview } from "../lib/analysis/motion-review.ts";
+import { createMotionGroundedReview, createStandaloneMotionReview } from "../lib/analysis/motion-review.ts";
 
 function motion(durationMs, movementStart, movementEnd, energy) {
   return {
@@ -104,6 +104,20 @@ test("builds an honest grounded review from real phone motion signals", () => {
   assert.equal(output.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length, 0);
   assert.match(output.review.first_divergence.inference, /cannot establish/i);
   assert(output.review.limitations.some((item) => item.includes("Pose evidence was unavailable")));
+});
+
+test("builds a single-attempt game review without inventing a successful reference", () => {
+  const clip = attempt("failed", motion(12_000, 2_000, 9_000, 0.08));
+  clip.client_pose = pose(0.34);
+  const output = createStandaloneMotionReview("job_standalone_001", clip, "https://sendsei.example", "2026-07-17T12:05:00.000Z");
+
+  assert.equal(validateGroundedReviewOutput(output).valid, true);
+  assert.equal(output.review.analysis_mode, "standalone");
+  assert.equal(output.evidence.attempts.reference, undefined);
+  assert.equal(output.review.first_divergence.reference_frame_id, undefined);
+  assert.equal(output.review.timeline_marks.length, 3);
+  assert.match(output.review.first_divergence.inference, /cannot prove/i);
+  assert(output.review.limitations.some((item) => item.includes("Without a reference send")));
 });
 
 test("falls back safely when phone pose analysis abstains", () => {

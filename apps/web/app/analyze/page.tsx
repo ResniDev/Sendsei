@@ -3,7 +3,7 @@ import { AnalyzeCapture } from "./analyze-capture";
 
 export const metadata: Metadata = {
   title: "Capture attempts",
-  description: "Capture two climbing attempts on your phone and prepare them for comparison.",
+  description: "Analyze one climbing attempt on your phone, with an optional successful-send comparison.",
 };
 
 export default function AnalyzePage() {

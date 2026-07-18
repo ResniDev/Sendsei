@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AppHeader } from "./components/AppHeader";
 
 const method = [
-  ["01", "Compare", "Match the failed attempt to a successful reference on the same route."],
+  ["01", "Review", "Analyze one attempt on its own, or add a successful reference for comparison."],
   ["02", "Ground", "Separate what the video shows from what the system calculates or infers."],
   ["03", "Cue", "Return one concrete correction instead of a wall of generic coaching."],
 ];
@@ -16,7 +16,7 @@ export default function Home() {
           <p className="eyebrow">Game review for climbers</p>
           <h1>See the move that changed the send.</h1>
           <p className="hero-lede">
-            Sendsei compares your failed attempt with a successful reference and finds the first observable divergence—then gives you one cue to try next.
+            Sendsei reviews one climbing attempt like game film—highlighting a priority moment and one cue. Add a successful reference when you want direct comparison.
           </p>
           <div className="hero-actions">
             <Link className="button button-primary" href="/review">Try the sample review</Link>

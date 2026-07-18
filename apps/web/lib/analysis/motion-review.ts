@@ -313,6 +313,132 @@ function nearestPoseFrame(attempt: CompletedAttempt, targetMs: number, startMs: 
     !nearest || Math.abs(frame.time_ms - targetMs) < Math.abs(nearest.time_ms - targetMs) ? frame : nearest, null);
 }
 
+export function createStandaloneMotionReview(
+  jobId: string,
+  attempt: CompletedAttempt,
+  origin: string,
+  generatedAt = new Date().toISOString(),
+): GroundedReviewOutput {
+  const facts = attemptFacts(attempt);
+  const pose = completedPose(attempt);
+  const zones = pose ? stationaryEndpointContactZones(pose.frames) : [];
+  const holdAnalysis = buildSharedHoldAnalysis({ failed: zones, reference: [] });
+  const phases = attemptPhases("failed", attempt, zones, holdAnalysis.assignments.failed);
+  const quality = evidenceQuality(attempt);
+  const sequence = holdAnalysis.sequences.failed;
+  const gaps = sequence.slice(1).map((event, index) => ({
+    from: sequence[index],
+    to: event,
+    gapMs: Math.max(0, event.startMs - sequence[index].endMs),
+  })).sort((left, right) => right.gapMs - left.gapMs);
+  const longestTransition = gaps[0];
+  const hasMeaningfulPause = facts.longestStallMs >= 750;
+  const focusTime = hasMeaningfulPause && attempt.client_motion.keyMoments.longestStall
+    ? Math.round((attempt.client_motion.keyMoments.longestStall.startMs + attempt.client_motion.keyMoments.longestStall.endMs) / 2)
+    : longestTransition?.to.startMs ?? facts.peakMotionMs;
+  const focusPhase = phases.find((phase) => focusTime >= phase.start_ms && focusTime <= phase.end_ms) ?? phases[1];
+  const focusFrame = nearestPoseFrame(attempt, focusTime, focusPhase.start_ms, focusPhase.end_ms);
+  const frameTime = focusFrame?.time_ms ?? focusTime;
+  const visible = focusFrame ? Object.keys(poseLandmarkMap(focusFrame)) : [];
+  const phaseMetricIds = focusPhase.metrics.map((item) => item.id);
+  const metricIds = phaseMetricIds.length ? phaseMetricIds : ["F-ACTIVE", "F-ENERGY"];
+  const transitionText = longestTransition
+    ? `${longestTransition.from.limb.replace("_", " ")} near ${longestTransition.from.holdId} to ${longestTransition.to.limb.replace("_", " ")} near ${longestTransition.to.holdId}`
+    : null;
+  const summary = hasMeaningfulPause
+    ? `The clearest review moment is a ${facts.longestStallMs} ms still window.`
+    : transitionText
+      ? `The clearest review moment is the candidate transition from ${transitionText}.`
+      : "The clearest review moment is the highest sampled motion window.";
+  const observation = hasMeaningfulPause
+    ? `The phone measured a ${facts.longestStallMs} ms low-motion window during this attempt.`
+    : transitionText
+      ? `The sampled 2D endpoints show the longest candidate-contact transition from ${transitionText}${longestTransition!.gapMs ? `, separated by ${longestTransition!.gapMs} ms` : ""}.`
+      : `The visible movement window lasted ${facts.activeWindowMs} ms with mean pixel-motion energy ${facts.meanMotion}.`;
+  const cue = hasMeaningfulPause
+    ? {
+        cue: "Decide the next move before entering the highlighted pause.",
+        drill: "Replay the highlighted window, name the next hand or foot before it begins, then record three attempts with that decision made in advance.",
+      }
+    : longestTransition
+      ? {
+          cue: `Rehearse the highlighted ${longestTransition.to.limb.replace("_", " ")} transition as one continuous action.`,
+          drill: "Verify the real holds in the highlighted transition, then isolate and repeat that move three times from the same phone angle.",
+        }
+      : {
+          cue: "Keep continuous intent through the highlighted movement window.",
+          drill: "Replay the highlighted moment, choose the next visible action, and record three controlled repetitions without adding a pause.",
+        };
+  const limitations = [
+    pose
+      ? "Pose landmarks are sparse 2D observations; they cannot measure force, wall depth, fatigue, pain, or prove technical error."
+      : "Pose evidence was unavailable, so this review uses visible pixel-motion timing only.",
+    "Candidate hand and foot zones do not confirm physical hold contact or route membership.",
+    "Without a reference send, highlighted moments are attention priorities, not proof that another technique would succeed.",
+    "Camera movement, occlusion, perspective, and loose clothing can change the measurements.",
+  ];
+  const evidence: CvEvidence = {
+    contract_version: "0.1.0",
+    pipeline_version: pose ? "phone-standalone-pose-v1" : "phone-standalone-motion-v1",
+    route: {
+      id: `phone-standalone-${jobId}`,
+      name: "Single-attempt game review",
+      holds: holdAnalysis.holds,
+    },
+    attempts: {
+      failed: {
+        video_url: `${origin}/api/analysis/jobs/${encodeURIComponent(jobId)}/videos/failed`,
+        duration_ms: facts.durationMs,
+        phases,
+      },
+    },
+    divergence_candidates: [{
+      id: hasMeaningfulPause ? "A-PHONE-PAUSE-1" : longestTransition ? "A-PHONE-TRANSITION-1" : "A-PHONE-MOTION-1",
+      phase_id: focusPhase.phase_id,
+      failed_metric_ids: metricIds,
+      reason: summary,
+      evidence_quality: quality,
+    }],
+    evidence_frames: [{
+      frame_id: "F-FOCUS-1",
+      attempt: "failed",
+      phase_id: focusPhase.phase_id,
+      time_ms: frameTime,
+      image_url: "",
+      caption: focusFrame ? "Nearest usable pose sample to the highlighted review moment." : "Highlighted motion-timing moment.",
+      visible_landmarks: visible,
+    }],
+    limitations,
+  };
+  const timelineMarks: Review["timeline_marks"] = [
+    { id: "T-START", phase_id: "P1", at_ms: facts.mainStart, label: "Movement begins", category: "calculated", note: "First sustained visible movement window.", metric_ids: ["F-SETUP"] },
+    { id: "T-FOCUS", phase_id: focusPhase.phase_id, at_ms: frameTime, label: hasMeaningfulPause ? "Longest pause" : longestTransition ? "Transition to review" : "Peak visible motion", category: "calculated", note: observation, metric_ids: metricIds },
+    { id: "T-END", phase_id: "P3", at_ms: facts.mainEnd, label: "Movement ends", category: "calculated", note: "Last sustained visible movement window.", metric_ids: ["F-STALL"] },
+  ];
+  const review: Review = {
+    contract_version: "0.1.0",
+    analysis_mode: "standalone",
+    summary,
+    first_divergence: {
+      phase_id: focusPhase.phase_id,
+      failed_frame_id: "F-FOCUS-1",
+      observation,
+      inference: "This moment is a useful place to inspect and rehearse. The video alone cannot prove that it caused the attempt outcome.",
+      evidence_quality: quality,
+      metric_ids: metricIds,
+      alternative_explanations: ["The pause may have been intentional.", "A hold or limb may be occluded.", "The camera may have moved during the attempt."],
+    },
+    timeline_marks: timelineMarks,
+    one_cue: cue.cue,
+    drill: cue.drill,
+    limitations,
+  };
+  const output: GroundedReviewOutput = { contract_version: "0.1.0", job_id: jobId, generated_at: generatedAt, evidence, review };
+  const validation = validateGroundedReviewOutput(output);
+  if (!validation.valid) throw new Error(`standalone_review_invalid: ${validation.errors.join("; ")}`);
+  return output;
+}
+
 export function createMotionGroundedReview(
   jobId: string,
   attempts: Record<AttemptKind, CompletedAttempt>,

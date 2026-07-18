@@ -51,6 +51,7 @@ function ReviewStage({
   videoRef,
   onTimeUpdate,
   onEnded,
+  standalone = false,
 }: {
   kind: AttemptKind;
   phase: Phase;
@@ -60,6 +61,7 @@ function ReviewStage({
   videoRef: RefObject<HTMLVideoElement | null>;
   onTimeUpdate?: () => void;
   onEnded?: () => void;
+  standalone?: boolean;
 }) {
   const frame = nearestFrame(phase, time);
   const points = frame?.points ?? {};
@@ -68,7 +70,7 @@ function ReviewStage({
   return (
     <article className={`review-stage ${kind}`}>
       <div className="stage-label">
-        <span>{kind === "failed" ? "Failed attempt" : "Reference send"}</span>
+        <span>{kind === "failed" ? standalone ? "Your attempt" : "Failed attempt" : "Reference send"}</span>
         <time>{formatTime(time)}</time>
       </div>
       <div className="video-surface">
@@ -115,19 +117,21 @@ function ReviewStage({
 
 export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; review: Review }) {
   const duration = evidence.attempts.failed.duration_ms;
+  const reference = evidence.attempts.reference;
+  const standalone = review.analysis_mode === "standalone" || !reference;
   const failedVideoRef = useRef<HTMLVideoElement>(null);
   const referenceVideoRef = useRef<HTMLVideoElement>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const hasRealVideos = playableVideoUrl(evidence.attempts.failed.video_url)
-    && playableVideoUrl(evidence.attempts.reference.video_url);
-  const referenceTime = alignedTime(
+    && (standalone || Boolean(reference && playableVideoUrl(reference.video_url)));
+  const referenceTime = reference ? alignedTime(
     time,
     duration,
-    evidence.attempts.reference.duration_ms,
+    reference.duration_ms,
     evidence.attempts.failed.phases,
-    evidence.attempts.reference.phases,
-  );
+    reference.phases,
+  ) : time;
 
   useEffect(() => {
     if (!playing || hasRealVideos) return;
@@ -141,30 +145,30 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
     if (!hasRealVideos) return;
     const failedVideo = failedVideoRef.current;
     const referenceVideo = referenceVideoRef.current;
-    if (!failedVideo || !referenceVideo) return;
+    if (!failedVideo || (!standalone && !referenceVideo)) return;
     if (!playing) {
       failedVideo.pause();
-      referenceVideo.pause();
+      referenceVideo?.pause();
       return;
     }
-    void Promise.allSettled([failedVideo.play(), referenceVideo.play()]).then((results) => {
+    void Promise.allSettled([failedVideo.play(), ...(referenceVideo ? [referenceVideo.play()] : [])]).then((results) => {
       if (results.some((result) => result.status === "rejected")) setPlaying(false);
     });
-  }, [hasRealVideos, playing]);
+  }, [hasRealVideos, playing, standalone]);
 
   const seek = useCallback((nextTime: number) => {
     const bounded = Math.min(duration, Math.max(0, nextTime));
     setTime(bounded);
     if (failedVideoRef.current) failedVideoRef.current.currentTime = bounded / 1000;
-    const mapped = alignedTime(
+    const mapped = reference ? alignedTime(
       bounded,
       duration,
-      evidence.attempts.reference.duration_ms,
+      reference.duration_ms,
       evidence.attempts.failed.phases,
-      evidence.attempts.reference.phases,
-    );
+      reference.phases,
+    ) : bounded;
     if (referenceVideoRef.current) referenceVideoRef.current.currentTime = mapped / 1000;
-  }, [duration, evidence]);
+  }, [duration, evidence, reference]);
 
   const syncFromFailedVideo = useCallback(() => {
     const failedVideo = failedVideoRef.current;
@@ -173,19 +177,19 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
     const current = Math.min(duration, Math.round(failedVideo.currentTime * 1000));
     setTime(current);
     if (referenceVideo) {
-      const mapped = alignedTime(
+      const mapped = reference ? alignedTime(
         current,
         duration,
-        evidence.attempts.reference.duration_ms,
+        reference.duration_ms,
         evidence.attempts.failed.phases,
-        evidence.attempts.reference.phases,
-      ) / 1000;
+        reference.phases,
+      ) / 1000 : current / 1000;
       if (Math.abs(referenceVideo.currentTime - mapped) > 0.14) referenceVideo.currentTime = mapped;
     }
-  }, [duration, evidence]);
+  }, [duration, evidence, reference]);
 
   const failedPhase = useMemo(() => findPhase(evidence.attempts.failed.phases, time), [evidence, time]);
-  const referencePhase = useMemo(() => findPhase(evidence.attempts.reference.phases, referenceTime), [evidence, referenceTime]);
+  const referencePhase = useMemo(() => reference ? findPhase(reference.phases, referenceTime) : null, [reference, referenceTime]);
   const qualityReason = failedPhase.low_quality_reasons[0];
   const divergenceTime = evidence.evidence_frames.find((frame) =>
     frame.frame_id === review.first_divergence.failed_frame_id)?.time_ms ?? 0;
@@ -193,19 +197,19 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
   return (
     <div className="review-shell shell">
       <header className="review-heading">
-        <div><p className="eyebrow">{hasRealVideos ? "Game Review" : "Sample Game Review"}</p><h1>{evidence.route.name}</h1></div>
+        <div><p className="eyebrow">{standalone ? "Single-attempt game review" : hasRealVideos ? "Comparison game review" : "Sample game review"}</p><h1>{evidence.route.name}</h1></div>
         <div className="review-status"><span className="quality-dot" /> Evidence quality: <strong>{review.first_divergence.evidence_quality}</strong></div>
       </header>
-      <div className="stage-pair">
-        <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} time={time} videoUrl={evidence.attempts.failed.video_url} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} />
-        <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} time={referenceTime} videoUrl={evidence.attempts.reference.video_url} videoRef={referenceVideoRef} />
+      <div className={`stage-pair ${standalone ? "standalone-stage" : ""}`}>
+        <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} time={time} videoUrl={evidence.attempts.failed.video_url} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} standalone={standalone} />
+        {reference && referencePhase && <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} time={referenceTime} videoUrl={reference.video_url} videoRef={referenceVideoRef} />}
       </div>
       <div className="player-controls">
         <button className="play-button" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause comparison" : "Play comparison"}>{playing ? "Ⅱ" : "▶"}</button>
         <span>{formatTime(time)}</span>
         <input aria-label="Comparison timeline" type="range" min="0" max={duration} step="100" value={time} onChange={(event) => { setPlaying(false); seek(Number(event.target.value)); }} />
         <span>{formatTime(duration)}</span>
-        <button className="jump-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>Jump to divergence</button>
+        <button className="jump-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>{standalone ? "Jump to key moment" : "Jump to divergence"}</button>
       </div>
       <div className="phase-timeline" aria-label="Movement phases">
         {evidence.attempts.failed.phases.map((phase) => (
@@ -218,7 +222,7 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
 
       <section className="review-grid">
         <article className="divergence-card">
-          <div className="card-kicker"><span>First divergence</span><strong>{review.first_divergence.phase_id}</strong></div>
+          <div className="card-kicker"><span>{standalone ? "Priority moment" : "First divergence"}</span><strong>{review.first_divergence.phase_id}</strong></div>
           <h2>{review.summary}</h2>
           <div className="claim observed"><span>Observed</span><p>{review.first_divergence.observation}</p></div>
           <div className="claim inferred"><span>Inferred</span><p>{review.first_divergence.inference}</p></div>

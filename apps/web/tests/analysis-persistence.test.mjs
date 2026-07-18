@@ -667,3 +667,63 @@ test("an expired review video is denied and cleaned up on access", async () => {
   assert(r2.deleted.includes(input.assets.failed.objectKey));
   assert.equal(db.assets.get(input.assets.failed.assetId).upload_state, "deleted");
 });
+
+test("hosted ingestion stores one video and returns a standalone game review", async () => {
+  const db = new FakeD1();
+  const uploads = new FakeR2();
+  const bindings = { DB: db, UPLOADS: uploads };
+  const persistence = new AnalysisPersistence(db, uploads);
+  const now = () => new Date("2026-07-17T12:00:00.000Z");
+  const payload = hostedCreatePayload();
+  payload.client_request_id = "request_standalone_001";
+  payload.analysis_mode = "standalone";
+  delete payload.attempts.reference;
+
+  const services = {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+    token: () => "s".repeat(64),
+  };
+  const createResponse = await handleHostedIngestionRequest(new Request("https://sendsei.example/api/analysis/jobs", {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": payload.client_request_id },
+    body: JSON.stringify(payload),
+  }), bindings, services);
+  assert.equal(createResponse.status, 201);
+  const created = await createResponse.json();
+  assert.equal(created.analysis_mode, "standalone");
+  assert.equal(created.upload_targets.reference, undefined);
+
+  const bytes = new Uint8Array(12);
+  const uploadResponse = await handleHostedIngestionRequest(new Request(created.upload_targets.failed.upload_url, {
+    method: "PUT",
+    headers: created.upload_targets.failed.headers,
+    body: bytes,
+  }), bindings, services);
+  assert.equal(uploadResponse.status, 204);
+  const receipt = {
+    asset_id: created.upload_targets.failed.asset_id,
+    size_bytes: bytes.byteLength,
+    etag: uploadResponse.headers.get("etag"),
+  };
+  const completeResponse = await handleHostedIngestionRequest(new Request(`https://sendsei.example/api/analysis/jobs/${created.job_id}/uploads-complete`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      contract_version: "0.1.0",
+      client_request_id: payload.client_request_id,
+      asset_ids: { failed: receipt.asset_id },
+      upload_receipts: { failed: receipt },
+    }),
+  }), bindings, services);
+  assert.equal(completeResponse.status, 200);
+
+  const resultResponse = await handleHostedIngestionRequest(new Request(`https://sendsei.example/api/analysis/jobs/${created.job_id}/result`), bindings, services);
+  assert.equal(resultResponse.status, 200);
+  const result = await resultResponse.json();
+  assert.equal(result.review.analysis_mode, "standalone");
+  assert.equal(result.evidence.attempts.reference, undefined);
+  assert.equal(db.assets.size, 1);
+});

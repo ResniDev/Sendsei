@@ -23,7 +23,8 @@ const STAGES: Record<string, { percent: number; title: string; detail: string }>
   detecting_pose: { percent: 47, title: "Finding body position", detail: "Tracking visible joints without guessing through occlusion." },
   tracking_holds: { percent: 58, title: "Mapping the route", detail: "Connecting hands and feet to visible route holds." },
   segmenting_moves: { percent: 69, title: "Matching the moves", detail: "Aligning the setup, pull, transition, and finish." },
-  comparing_attempts: { percent: 82, title: "Finding the first difference", detail: "Comparing the failed attempt with the reference send." },
+  comparing_attempts: { percent: 82, title: "Finding the first difference", detail: "Comparing the attempt with the reference send." },
+  analyzing_attempt: { percent: 82, title: "Finding priority moments", detail: "Ranking visible pauses, transitions, and movement windows." },
   reviewing: { percent: 91, title: "Grounding your cue", detail: "Checking that the coaching cue is supported by visible evidence." },
   grounding_review: { percent: 91, title: "Grounding your cue", detail: "Checking that the coaching cue is supported by visible evidence." },
 };
@@ -82,7 +83,7 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
           if (failureCountRef.current < 3) return "retry";
           terminalRef.current = true;
           setView("failed");
-          setMessage("This analysis job could not be found. Start a new comparison from the clips on your phone.");
+          setMessage("This analysis job could not be found. Start a new review from the clips on your phone.");
           return "terminal";
         }
         if (response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500) {
@@ -90,7 +91,7 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
         }
         terminalRef.current = true;
         setView("failed");
-        setMessage("We could not check this analysis. Open it again from your clips or start a new comparison.");
+        setMessage("We could not check this analysis. Open it again from your clips or start a new review.");
         return "terminal";
       }
 
@@ -225,7 +226,7 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
           <>
             <p className={styles.eyebrow}>Missing analysis</p>
             <h1>This job link is incomplete.</h1>
-            <p className={styles.lede}>Start from your two clips so Sendsei can create a valid comparison.</p>
+            <p className={styles.lede}>Start from one attempt, or add a reference send for comparison.</p>
             <Link className={styles.primaryAction} href="/analyze">Choose clips</Link>
           </>
         )}

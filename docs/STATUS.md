@@ -1,10 +1,13 @@
 # Sendsei build status
 
-Updated: 2026-07-17 — shared candidate-hold analysis iteration
+Updated: 2026-07-17 — standalone game-review iteration
 
 ## Real capability now
 
 - [x] Run capture, analysis, upload, status, and real-video review from a phone browser.
+- [x] Analyze one attempt without requiring a successful reference, while retaining optional failed/reference comparison.
+- [x] Prioritize a pause, candidate hand/foot transition, or peak visible-motion moment in a single-attempt review.
+- [x] Upload and retain exactly one source video for standalone jobs rather than duplicating it as a reference.
 - [x] Validate clip type, size, duration, dimensions, duplicates, lighting, detail, and visible pixel motion before upload.
 - [x] Run bundled MediaPipe Pose Landmarker Lite on-device with explicit abstention when decoding, visibility, or runtime support is insufficient.
 - [x] Persist compact pose evidence separately from job metadata with request hashes and idempotency-conflict protection.
@@ -21,7 +24,7 @@ Updated: 2026-07-17 — shared candidate-hold analysis iteration
 
 ## Important truth about the current analyzer
 
-The current analyzer is a functional phone-first prototype. Sparse video frames are decoded and analyzed in the browser before upload. The hosted path stores and verifies the source videos, then produces a deterministic review from the compact phone motion/pose evidence.
+The current analyzer is a functional phone-first prototype. Sparse video frames are decoded and analyzed in the browser before upload. The hosted path stores and verifies either one standalone attempt or an attempt/reference pair, then produces a deterministic review from the compact phone motion/pose evidence.
 
 It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. Candidate hold zones are spatial endpoint clusters, not recognized wall holds or confirmed physical contacts. The current three phases remain broad setup, movement, and settle windows.
 
@@ -65,6 +68,7 @@ It does **not** yet run authoritative frame-by-frame CV over the uploaded source
 ## Current acceptance position
 
 - Phone-only capture and completed review: **working prototype**
+- Standalone game review without a successful send: **working prototype**
 - Durable ingestion and playback: **working prototype**
 - 2D pose and coarse biomechanics: **working, advisory**
 - Shared candidate hold/contact sequence: **groundwork working, unconfirmed**

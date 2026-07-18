@@ -4,7 +4,7 @@ import type {
   CompletedVideoEvidence,
   CreateAnalysisRequest,
 } from "../../../../packages/contracts/src/analysis";
-import { createMotionGroundedReview } from "../analysis/motion-review.ts";
+import { createMotionGroundedReview, createStandaloneMotionReview } from "../analysis/motion-review.ts";
 import type {
   D1DatabaseLike,
   AttemptKind,
@@ -191,15 +191,16 @@ async function handleCreate(
     client_pose: failedPose,
     ...failedAttemptWithoutPose
   } = input.attempts.failed;
-  const {
-    client_pose: referencePose,
-    ...referenceAttemptWithoutPose
-  } = input.attempts.reference;
+  const referenceInput = input.attempts.reference;
+  const referencePose = referenceInput?.client_pose;
+  const referenceAttemptWithoutPose = referenceInput ? { ...referenceInput } : undefined;
+  if (referenceAttemptWithoutPose) delete referenceAttemptWithoutPose.client_pose;
+  const mode = input.analysis_mode ?? "comparison";
   const requestWithoutPose: CreateAnalysisRequest = {
     ...input,
     attempts: {
       failed: failedAttemptWithoutPose,
-      reference: referenceAttemptWithoutPose,
+      ...(referenceAttemptWithoutPose ? { reference: referenceAttemptWithoutPose } : {}),
     },
   };
   const requestHash = await hashCanonicalJson(input);
@@ -212,16 +213,17 @@ async function handleCreate(
     } : {}),
   };
   const failedMotion = input.attempts.failed.client_motion;
-  const referenceMotion = input.attempts.reference.client_motion;
+  const referenceMotion = input.attempts.reference?.client_motion;
   if (
     failedMotion?.status !== "completed"
-    || referenceMotion?.status !== "completed"
     || failedMotion.keyMoments.peakMotionMs === null
-    || referenceMotion.keyMoments.peakMotionMs === null
+    || (mode === "comparison" && (referenceMotion?.status !== "completed" || referenceMotion.keyMoments.peakMotionMs === null))
   ) {
     return errorResponse(
       "capture_quality_too_low",
-      "This phone could not produce reliable movement evidence for both clips. Reselect MP4 or MOV videos and try again.",
+      mode === "comparison"
+        ? "This phone could not produce reliable movement evidence for both clips. Reselect MP4 or MOV videos and try again."
+        : "This phone could not produce reliable movement evidence for the attempt. Reselect an MP4 or MOV video and try again.",
       422,
     );
   }
@@ -235,14 +237,14 @@ async function handleCreate(
   const retentionUntil = new Date(
     now.getTime() + (input.consent.retain_video ? SAVED_RETENTION_MS : SHORT_RETENTION_MS),
   ).toISOString();
-  const rawTokens = { failed: makeToken(), reference: makeToken() };
+  const rawTokens = { failed: makeToken(), ...(referenceInput ? { reference: makeToken() } : {}) };
   const tokenHashes = {
     failed: await hashToken(rawTokens.failed),
-    reference: await hashToken(rawTokens.reference),
+    ...(rawTokens.reference ? { reference: await hashToken(rawTokens.reference) } : {}),
   };
   const objectKeys = {
     failed: `analysis/${jobId}/failed.${extensionFor(input.attempts.failed.capture.video.mime_type)}`,
-    reference: `analysis/${jobId}/reference.${extensionFor(input.attempts.reference.capture.video.mime_type)}`,
+    ...(referenceInput ? { reference: `analysis/${jobId}/reference.${extensionFor(referenceInput.capture.video.mime_type)}` } : {}),
   };
 
   let persisted: PersistedJob;
@@ -272,22 +274,22 @@ async function handleCreate(
           capture: input.attempts.failed.capture,
           clientQuality: input.attempts.failed.client_quality,
         },
-        reference: {
-          assetId: input.attempts.reference.asset_id,
-          attempt: "reference",
+        ...(referenceInput && objectKeys.reference && tokenHashes.reference ? { reference: {
+          assetId: referenceInput.asset_id,
+          attempt: "reference" as const,
           objectKey: objectKeys.reference,
-          expectedContentType: input.attempts.reference.capture.video.mime_type,
-          expectedSizeBytes: input.attempts.reference.capture.video.size_bytes,
+          expectedContentType: referenceInput.capture.video.mime_type,
+          expectedSizeBytes: referenceInput.capture.video.size_bytes,
           uploadTokenHash: tokenHashes.reference,
           uploadExpiresAt,
-          capture: input.attempts.reference.capture,
-          clientQuality: input.attempts.reference.client_quality,
-        },
+          capture: referenceInput.capture,
+          clientQuality: referenceInput.client_quality,
+        } } : {}),
       },
     });
     persisted = await store.refreshUploadAuthorizations(persisted.job.job_id, {
       failed: { tokenHash: tokenHashes.failed, expiresAt: uploadExpiresAt },
-      reference: { tokenHash: tokenHashes.reference, expiresAt: uploadExpiresAt },
+      ...(tokenHashes.reference ? { reference: { tokenHash: tokenHashes.reference, expiresAt: uploadExpiresAt } } : {}),
     });
   } catch (error) {
     if (error instanceof Error && error.message === "analysis_idempotency_conflict") {
@@ -304,15 +306,15 @@ async function handleCreate(
   }
 
   const uploadTarget = (attempt: "failed" | "reference") => ({
-    asset_id: persisted.assets[attempt].asset_id,
+    asset_id: persisted.assets[attempt]!.asset_id,
     upload_url: `${origin}/api/analysis/jobs/${encodeURIComponent(persisted.job.job_id)}/uploads/${attempt}`,
     protocol: "multipart" as const,
     method: "PUT" as const,
     headers: {
-      "content-type": persisted.assets[attempt].expected_content_type,
-      "x-sendsei-upload-token": rawTokens[attempt],
+      "content-type": persisted.assets[attempt]!.expected_content_type,
+      "x-sendsei-upload-token": rawTokens[attempt]!,
     },
-    chunk_size_bytes: persisted.assets[attempt].expected_size_bytes,
+    chunk_size_bytes: persisted.assets[attempt]!.expected_size_bytes,
     expires_at: uploadExpiresAt,
   });
   return jsonResponse({
@@ -321,7 +323,8 @@ async function handleCreate(
     state: "uploading",
     created_at: persisted.job.created_at,
     status_url: `${origin}/api/analysis/jobs/${encodeURIComponent(persisted.job.job_id)}`,
-    upload_targets: { failed: uploadTarget("failed"), reference: uploadTarget("reference") },
+    analysis_mode: mode,
+    upload_targets: { failed: uploadTarget("failed"), ...(persisted.assets.reference ? { reference: uploadTarget("reference") } : {}) },
   }, 201);
 }
 
@@ -336,6 +339,7 @@ async function handleUpload(
   const persisted = await store.getJob(jobId);
   if (!persisted) return errorResponse("job_not_found", "This analysis job does not exist.", 404);
   const asset = persisted.assets[attempt];
+  if (!asset) return errorResponse("upload_not_expected", "This job does not expect that clip.", 404);
   if (persisted.job.state !== "uploading" || asset.upload_state !== "pending") {
     return errorResponse("upload_already_finalized", "This clip upload has already been finalized.", 409);
   }
@@ -420,24 +424,27 @@ async function handleComplete(
         sizeBytes: input.upload_receipts.failed.size_bytes,
         etag: input.upload_receipts.failed.etag,
       },
-      reference: {
+      ...(input.upload_receipts.reference ? { reference: {
         assetId: input.upload_receipts.reference.asset_id,
         sizeBytes: input.upload_receipts.reference.size_bytes,
         etag: input.upload_receipts.reference.etag,
-      },
+      } } : {}),
     }, now.toISOString());
     const createInput = JSON.parse(completed.job.request_json) as CreateAnalysisRequest;
-    const attempts = createInput.attempts as Record<AttemptKind, AnalysisAttemptInput & { client_motion: CompletedVideoEvidence }>;
+    const attempts = createInput.attempts as { failed: AnalysisAttemptInput & { client_motion: CompletedVideoEvidence }; reference?: AnalysisAttemptInput & { client_motion: CompletedVideoEvidence } };
     const poseEvidence = await store.loadPoseEvidence(jobId);
     for (const attempt of ["failed", "reference"] as const) {
       const pose = poseEvidence[attempt]?.evidence as AnalysisAttemptInput["client_pose"] | undefined;
-      if (pose) attempts[attempt].client_pose = pose;
+      if (pose && attempts[attempt]) attempts[attempt]!.client_pose = pose;
     }
-    if (attempts.failed.client_motion?.status !== "completed" || attempts.reference.client_motion?.status !== "completed") {
+    const mode = createInput.analysis_mode ?? "comparison";
+    if (attempts.failed.client_motion?.status !== "completed" || (mode === "comparison" && attempts.reference?.client_motion?.status !== "completed")) {
       throw new Error("analysis_phone_evidence_missing");
     }
     const origin = new URL(request.url).origin;
-    const output = createMotionGroundedReview(jobId, attempts, origin, now.toISOString());
+    const output = mode === "standalone"
+      ? createStandaloneMotionReview(jobId, attempts.failed, origin, now.toISOString())
+      : createMotionGroundedReview(jobId, attempts as Record<AttemptKind, AnalysisAttemptInput & { client_motion: CompletedVideoEvidence }>, origin, now.toISOString());
     const resultKey = `analysis/${jobId}/result.json`;
     const stored = await uploads.put(resultKey, JSON.stringify(output), {
       httpMetadata: { contentType: "application/json; charset=utf-8" },
@@ -483,6 +490,7 @@ async function handleVideo(
   if (!persisted) return errorResponse("job_not_found", "This analysis job does not exist.", 404);
   if (persisted.job.state !== "succeeded") return errorResponse("video_not_ready", "This video is not ready for review.", 409, true);
   const asset = persisted.assets[attempt];
+  if (!asset) return errorResponse("video_unavailable", "This review does not include that video.", 404);
   if (asset.upload_state !== "verified") return errorResponse("video_unavailable", "This review video is unavailable.", 410);
   const head = await uploads.head(asset.object_key);
   if (!head) return errorResponse("video_unavailable", "This review video has expired or is unavailable.", 410);

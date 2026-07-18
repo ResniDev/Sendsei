@@ -12,7 +12,7 @@ export type ClipUploadMetadata = CaptureMetadata["video"];
 
 export type AnalysisFiles = {
   failed: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence; pose: OnDevicePoseEvidence | null };
-  reference: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence; pose: OnDevicePoseEvidence | null };
+  reference?: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence; pose: OnDevicePoseEvidence | null };
 };
 
 export type AnalysisClientStage = "creating" | "uploading" | "finalizing";
@@ -33,7 +33,7 @@ async function responseMessage(response: Response, fallback: string) {
 
 function validateJob(data: unknown): CreateAnalysisResponse {
   const job = data as Partial<CreateAnalysisResponse>;
-  if (!job.job_id || !job.upload_targets?.failed?.upload_url || !job.upload_targets?.reference?.upload_url) {
+  if (!job.job_id || !job.upload_targets?.failed?.upload_url) {
     throw new Error("The analysis service returned an incomplete upload plan. Your clips remain on this device.");
   }
   return job as CreateAnalysisResponse;
@@ -212,6 +212,7 @@ export async function createAnalysisJob(
   const payload: CreateAnalysisRequest = {
     contract_version: "0.1.0",
     client_request_id: clientRequestId,
+    analysis_mode: clips.reference ? "comparison" : "standalone",
     attempts: {
       failed: {
         attempt: "failed",
@@ -221,14 +222,14 @@ export async function createAnalysisJob(
         client_motion: clips.failed.motion,
         ...(clips.failed.pose ? { client_pose: clips.failed.pose } : {}),
       },
-      reference: {
+      ...(clips.reference ? { reference: {
         attempt: "reference",
         asset_id: `${clientRequestId}-reference`,
         capture: { captured_at: capturedAt, source: clips.reference.source, device, video: clips.reference.metadata },
         ...(clips.reference.quality ? { client_quality: clips.reference.quality } : {}),
         client_motion: clips.reference.motion,
         ...(clips.reference.pose ? { client_pose: clips.reference.pose } : {}),
-      },
+      } } : {}),
     },
     consent: { analyze_video: true, retain_video: false },
     locale: navigator.language,
@@ -250,23 +251,26 @@ export async function createAnalysisJob(
   }
 
   const job = validateJob(await createResponse.json());
+  if (clips.reference && !job.upload_targets.reference) {
+    throw new Error("The analysis service did not prepare the reference upload. Your clips remain on this device.");
+  }
   onCreated?.(job);
   const loaded = { failed: 0, reference: 0 };
-  const totalBytes = clips.failed.file.size + clips.reference.file.size;
+  const totalBytes = clips.failed.file.size + (clips.reference?.file.size ?? 0);
   const updateBytes = (attempt: keyof typeof loaded, bytes: number) => {
     loaded[attempt] = bytes;
     onProgress("uploading", Math.round(((loaded.failed + loaded.reference) / totalBytes) * 100));
   };
   onProgress("uploading", 0);
   const uploadFailed = () => uploadClip(job.upload_targets.failed, clips.failed.file, (bytes) => updateBytes("failed", bytes));
-  const uploadReference = () => uploadClip(job.upload_targets.reference, clips.reference.file, (bytes) => updateBytes("reference", bytes));
+  const uploadReference = () => uploadClip(job.upload_targets.reference!, clips.reference!.file, (bytes) => updateBytes("reference", bytes));
   let failedReceipt: UploadReceipt;
-  let referenceReceipt: UploadReceipt;
-  if (uploadExecutionMode(device.form_factor) === "parallel") {
+  let referenceReceipt: UploadReceipt | undefined;
+  if (clips.reference && uploadExecutionMode(device.form_factor) === "parallel") {
     [failedReceipt, referenceReceipt] = await Promise.all([uploadFailed(), uploadReference()]);
   } else {
     failedReceipt = await uploadFailed();
-    referenceReceipt = await uploadReference();
+    if (clips.reference) referenceReceipt = await uploadReference();
   }
 
   onProgress("finalizing", 100);
@@ -278,11 +282,11 @@ export async function createAnalysisJob(
       client_request_id: clientRequestId,
       asset_ids: {
         failed: job.upload_targets.failed.asset_id,
-        reference: job.upload_targets.reference.asset_id,
+        ...(job.upload_targets.reference ? { reference: job.upload_targets.reference.asset_id } : {}),
       },
       upload_receipts: {
         failed: failedReceipt,
-        reference: referenceReceipt,
+        ...(referenceReceipt ? { reference: referenceReceipt } : {}),
       },
     }),
   });
