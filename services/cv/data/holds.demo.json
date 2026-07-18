@@ -1,0 +1,25 @@
+{
+  "route_id": "demo-wall-01",
+  "route_name": "Gym demo — left panel to purple sloper",
+  "note": "Polygons authored from dwell-cluster analysis of sucessTrim_norm; PENDING human confirmation against the wall photo (data/wall.png).",
+  "holds": [
+    { "id": "H1", "label": "Left panel start", "role": "start",
+      "polygon": [[0.118, 0.362], [0.192, 0.362], [0.192, 0.432], [0.118, 0.432]] },
+    { "id": "H2", "label": "Low left foot", "role": "foot",
+      "polygon": [[0.228, 0.482], [0.288, 0.482], [0.288, 0.540], [0.228, 0.540]] },
+    { "id": "H3", "label": "Low mid foot", "role": "foot",
+      "polygon": [[0.329, 0.463], [0.385, 0.463], [0.385, 0.519], [0.329, 0.519]] },
+    { "id": "H4", "label": "Low rail", "role": "foot",
+      "polygon": [[0.381, 0.425], [0.465, 0.425], [0.465, 0.485], [0.381, 0.485]] },
+    { "id": "H5", "label": "Green volume base", "role": "foot",
+      "polygon": [[0.463, 0.372], [0.533, 0.372], [0.533, 0.432], [0.463, 0.432]] },
+    { "id": "H6", "label": "Above green", "role": "foot",
+      "polygon": [[0.475, 0.325], [0.535, 0.325], [0.535, 0.381], [0.475, 0.381]] },
+    { "id": "H7", "label": "Navy jug", "role": "mixed",
+      "polygon": [[0.345, 0.238], [0.435, 0.238], [0.435, 0.302], [0.345, 0.302]] },
+    { "id": "H8", "label": "Purple sloper", "role": "hand",
+      "polygon": [[0.519, 0.118], [0.609, 0.118], [0.609, 0.186], [0.519, 0.186]] },
+    { "id": "H9", "label": "Lime sloper right", "role": "foot",
+      "polygon": [[0.756, 0.271], [0.856, 0.271], [0.856, 0.347], [0.756, 0.347]] }
+  ]
+}
