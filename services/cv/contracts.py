@@ -1,8 +1,13 @@
-"""Pydantic mirror of the shared analysis contract (cv_evidence.json).
+"""Pydantic mirror of the shared analysis contract (cv_evidence.json v0.1.0).
 
-MIRROR ONLY — the source of truth is `packages/contracts/` (partner-owned).
-Any change here must first be agreed with the partner and frozen as a new
-version. Current version: 0.1.0 (per BUILD_PLAN_YOU_GABO.md, not yet frozen).
+MIRROR ONLY — sources of truth (partner-owned):
+  packages/contracts/schemas/cv-evidence.schema.json   (frozen structure)
+  packages/fixtures/sample/cv_evidence.json            (de facto phase shape;
+                                                        the schema keeps phases
+                                                        and divergence candidates
+                                                        free-form)
+
+Run `python contracts.py` to round-trip the real fixture.
 
 The pipeline must never emit force/injury/3D/causality/probability claims;
 this schema has no fields for them on purpose.
@@ -10,88 +15,115 @@ this schema has no fields for them on purpose.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-PIPELINE_VERSION = "0.1.0"
+CONTRACT_VERSION = "0.1.0"
 
 EvidenceQuality = Literal["high", "medium", "low", "insufficient"]
 Limb = Literal["left_hand", "right_hand", "left_foot", "right_foot"]
-ContactState = Literal["candidate", "confirmed", "uncertain"]
+# Fixture uses confirmed/ambiguous; the plan docs also name candidate/uncertain.
+# To be settled with partner at the next contract sync.
+ContactStatus = Literal["confirmed", "ambiguous", "candidate", "uncertain"]
+HoldRole = Literal["start", "finish", "hand", "foot", "mixed"]
 AttemptKind = Literal["failed", "reference"]
+
+# Pipeline-side mapping: MediaPipe 33-landmark indices -> the named points the
+# frontend fixture renders. Composite points average their source landmarks.
+POINT_FROM_MEDIAPIPE: dict[str, list[int]] = {
+    "head": [0],                 # nose
+    "left_shoulder": [11],
+    "right_shoulder": [12],
+    "left_hand": [15],           # left wrist
+    "right_hand": [16],          # right wrist
+    "hip": [23, 24],             # mid-hip
+    "left_foot": [27, 31],      # ankle + foot index
+    "right_foot": [28, 32],
+}
 
 
 class Hold(BaseModel):
     id: str
-    polygon: list[list[float]]  # normalized [x, y] vertices in wall-image space
-    role: Optional[str] = None  # start | finish | intermediate
+    label: str
+    polygon: list[list[float]] = Field(min_length=3)  # normalized [x, y], 0..1
+    role: HoldRole
 
 
 class Route(BaseModel):
     id: str
-    holds: list[Hold] = Field(default_factory=list)
+    name: str
+    holds: list[Hold] = Field(min_length=1)
 
 
 class Contact(BaseModel):
     limb: Limb
-    hold_id: Optional[str] = None  # None = limb not on any confirmed hold
-    state: ContactState
-    start_ms: int
-    end_ms: Optional[int] = None
-    reasons: list[str] = Field(default_factory=list)  # why candidate/uncertain
+    hold_id: Optional[str] = None
+    confidence: float = Field(ge=0, le=1)
+    status: ContactStatus
+
+
+class LandmarkPoint(BaseModel):
+    x: float
+    y: float
+    visibility: Optional[float] = None
+
+
+class LandmarkSample(BaseModel):
+    time_ms: int
+    points: dict[str, LandmarkPoint]  # keys per POINT_FROM_MEDIAPIPE
 
 
 class Metric(BaseModel):
-    metric_id: str
-    name: str
+    id: str  # e.g. "M-F-P4-DRIFT" (attempt letter, phase, name)
+    label: str
     value: float
-    formula: str  # human-readable derivation, e.g. "mean |v| of landmark 16 over phase"
-    landmark_ids: list[int] = Field(default_factory=list)
-    start_ms: int
-    end_ms: int
-
-
-class PhaseWindow(BaseModel):
-    start_ms: int
-    end_ms: int
+    unit: str
+    description: str  # human-readable derivation; keep honest ("2D proxy...")
 
 
 class Phase(BaseModel):
     phase_id: str
-    windows: dict[AttemptKind, PhaseWindow]  # time range of this phase per attempt
+    label: str
+    start_ms: int
+    end_ms: int
     contacts: list[Contact] = Field(default_factory=list)
-    landmark_ids: list[int] = Field(default_factory=list)  # landmarks the overlay needs
+    landmarks: list[LandmarkSample] = Field(default_factory=list)
     metrics: list[Metric] = Field(default_factory=list)
-    evidence_quality: EvidenceQuality = "insufficient"
-    quality_reasons: list[str] = Field(default_factory=list)  # e.g. "right hand hidden for 18 frames"
+    evidence_quality: EvidenceQuality
+    low_quality_reasons: list[str] = Field(default_factory=list)
 
 
 class Attempt(BaseModel):
     video_url: str
-    duration_ms: int
-    phases: list[Phase] = Field(default_factory=list)
+    duration_ms: int = Field(ge=1)
+    phases: list[Phase] = Field(min_length=1)
 
 
 class DivergenceCandidate(BaseModel):
+    id: str
     phase_id: str
-    failed_frame_id: str
-    reference_frame_id: str
-    kind: Literal["different_next_contact", "different_limb_order", "timing", "trajectory"]
-    reasons: list[str] = Field(default_factory=list)  # observable evidence, never a narrative
-    metric_ids: list[str] = Field(default_factory=list)
+    failed_metric_ids: list[str] = Field(default_factory=list)
+    reference_metric_ids: list[str] = Field(default_factory=list)
+    reason: str  # observable evidence, never a narrative conclusion
     evidence_quality: EvidenceQuality
 
 
 class EvidenceFrame(BaseModel):
     frame_id: str  # stable, e.g. "F-104" (failed) / "R-097" (reference)
     attempt: AttemptKind
-    timestamp_ms: int
+    phase_id: str
+    time_ms: int = Field(ge=0)
     image_url: str
+    caption: str
+    visible_landmarks: list[str] = Field(default_factory=list)
 
 
 class CvEvidence(BaseModel):
-    pipeline_version: str = PIPELINE_VERSION
+    contract_version: Literal["0.1.0"] = CONTRACT_VERSION
+    pipeline_version: str
     route: Route
     attempts: dict[AttemptKind, Attempt]
     divergence_candidates: list[DivergenceCandidate] = Field(default_factory=list)
@@ -100,21 +132,10 @@ class CvEvidence(BaseModel):
 
 
 if __name__ == "__main__":
-    # Round-trip the fixture example from BUILD_PLAN_YOU_GABO.md.
-    fixture = {
-        "pipeline_version": "0.1.0",
-        "route": {
-            "id": "demo-route",
-            "holds": [{"id": "H1", "polygon": [[0.1, 0.8], [0.2, 0.8]], "role": "start"}],
-        },
-        "attempts": {
-            "failed": {"video_url": "signed-or-local-url", "duration_ms": 24000, "phases": []},
-            "reference": {"video_url": "signed-or-local-url", "duration_ms": 22000, "phases": []},
-        },
-        "divergence_candidates": [],
-        "evidence_frames": [],
-        "limitations": [],
-    }
-    parsed = CvEvidence.model_validate(fixture)
-    assert parsed.model_dump(mode="json")["route"]["id"] == "demo-route"
-    print("cv_evidence.json v0.1.0 fixture validates OK")
+    fixture_path = Path(__file__).parents[2] / "packages" / "fixtures" / "sample" / "cv_evidence.json"
+    data = json.loads(fixture_path.read_text(encoding="utf-8"))
+    parsed = CvEvidence.model_validate(data)
+    n_phases = sum(len(a.phases) for a in parsed.attempts.values())
+    print(f"OK: {fixture_path.name} round-trips ({n_phases} phases, "
+          f"{len(parsed.divergence_candidates)} divergence candidates, "
+          f"{len(parsed.evidence_frames)} evidence frames)")
