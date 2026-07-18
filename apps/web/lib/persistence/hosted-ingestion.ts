@@ -12,7 +12,6 @@ import type {
   R2BucketLike,
 } from "./analysis-persistence";
 
-const CONTRACT_VERSION = "0.1.0";
 const MAX_JSON_BYTES = 131_072;
 const UPLOAD_WINDOW_MS = 15 * 60 * 1000;
 const SHORT_RETENTION_MS = 48 * 60 * 60 * 1000;
@@ -318,7 +317,7 @@ async function handleCreate(
     expires_at: uploadExpiresAt,
   });
   return jsonResponse({
-    contract_version: CONTRACT_VERSION,
+    contract_version: input.contract_version,
     job_id: persisted.job.job_id,
     state: "uploading",
     created_at: persisted.job.created_at,
@@ -443,8 +442,8 @@ async function handleComplete(
     }
     const origin = new URL(request.url).origin;
     const output = mode === "standalone"
-      ? createStandaloneMotionReview(jobId, attempts.failed, origin, now.toISOString())
-      : createMotionGroundedReview(jobId, attempts as Record<AttemptKind, AnalysisAttemptInput & { client_motion: CompletedVideoEvidence }>, origin, now.toISOString());
+      ? createStandaloneMotionReview(jobId, attempts.failed, origin, now.toISOString(), createInput.route_map)
+      : createMotionGroundedReview(jobId, attempts as Record<AttemptKind, AnalysisAttemptInput & { client_motion: CompletedVideoEvidence }>, origin, now.toISOString(), createInput.route_map);
     const resultKey = `analysis/${jobId}/result.json`;
     const stored = await uploads.put(resultKey, JSON.stringify(output), {
       httpMetadata: { contentType: "application/json; charset=utf-8" },

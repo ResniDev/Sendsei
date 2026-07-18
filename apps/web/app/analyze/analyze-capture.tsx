@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { ChangeEvent, useEffect, useRef, useState } from "react";
-import type { CaptureQualityReport, OnDevicePoseEvidence, OnDeviceVideoEvidence } from "@sendsei/contracts";
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { CaptureQualityReport, ConfirmedRouteMap, OnDevicePoseEvidence, OnDeviceVideoEvidence } from "@sendsei/contracts";
 import { analyzeVideoQuality } from "@/lib/capture/quality-analyzer";
 import { analyzeBrowserVideoEvidence } from "@/lib/analysis/browser-video-evidence";
 import { analyzeBrowserPose } from "@/lib/analysis/browser-pose-landmarker";
 import { createAnalysisJob, type ClipUploadMetadata } from "./analysis-client";
 import { CameraSetupCheck } from "./camera-setup-check";
+import { RouteColorLock } from "./route-color-lock";
 import styles from "./analyze.module.css";
 
 type Slot = "failed" | "reference";
@@ -153,7 +154,14 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
     }
     if (motion?.status === "completed") {
       try {
-        pose = await analyzeBrowserPose(file);
+        const priorityTimestampsMs = [
+          motion.keyMoments.firstMovementMs,
+          motion.keyMoments.peakMotionMs,
+          motion.keyMoments.longestStall?.startMs,
+          motion.keyMoments.longestStall?.endMs,
+          ...motion.phases.flatMap((phase) => [phase.startMs, phase.endMs]),
+        ].filter((value): value is number => typeof value === "number");
+        pose = await analyzeBrowserPose(file, { priorityTimestampsMs });
       } catch {
         // Pose is optional evidence; movement timing can still produce a useful comparison.
       }
@@ -285,10 +293,12 @@ export function AnalyzeCapture() {
   const [analysisError, setAnalysisError] = useState("");
   const [online, setOnline] = useState(true);
   const [expectedDrafts, setExpectedDrafts] = useState<StoredClip[]>([]);
+  const [routeMap, setRouteMap] = useState<ConfirmedRouteMap | null>(null);
   const [draftMessage, setDraftMessage] = useState("Videos stay in memory only until analysis starts.");
   const clipsRef = useRef<{ failed: Clip | null; reference: Clip | null }>({ failed: null, reference: null });
   const inspectionQueueRef = useRef<Promise<void>>(Promise.resolve());
   const transferActiveRef = useRef(false);
+  const handleRouteMap = useCallback((map: ConfirmedRouteMap | null) => setRouteMap(map), []);
 
   useEffect(() => {
     clipsRef.current = { failed, reference };
@@ -333,6 +343,7 @@ export function AnalyzeCapture() {
     clipsRef.current = { ...clipsRef.current, [slot]: next };
     if (slot === "failed") setFailed(next);
     else setReference(next);
+    setRouteMap(null);
   };
 
   const handleFile = async (slot: Slot, file: File, source: Clip["source"]) => {
@@ -381,11 +392,11 @@ export function AnalyzeCapture() {
 
   const duplicate = Boolean(mode === "comparison" && failed && reference && clipFingerprint(failed) === clipFingerprint(reference));
   const inspecting = pendingInspections.failed + pendingInspections.reference > 0;
-  const ready = Boolean(failed && !failed.errors.length && !duplicate && !inspecting
+  const ready = Boolean(failed && !failed.errors.length && routeMap && !duplicate && !inspecting
     && (mode === "standalone" || (reference && !reference.errors.length)));
 
   const startAnalysis = async () => {
-    if (!failed || !ready || transferActiveRef.current) return;
+    if (!failed || !routeMap || !ready || transferActiveRef.current) return;
     transferActiveRef.current = true;
     setAnalysisError("");
     setUploadPercent(0);
@@ -412,7 +423,7 @@ export function AnalyzeCapture() {
       const job = await createAnalysisJob(sessionId, {
         failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality, motion: failed.motion, pose: failed.pose },
         ...(mode === "comparison" && reference?.motion ? { reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion, pose: reference.pose } } : {}),
-      }, (stage, percent) => {
+      }, routeMap, (stage, percent) => {
         setAnalysisStage(stage);
         if (typeof percent === "number") setUploadPercent(percent);
       }, (createdJob) => {
@@ -480,10 +491,10 @@ export function AnalyzeCapture() {
         </section>
 
         <section className={styles.modePicker} aria-label="Analysis type">
-          <button type="button" data-active={mode === "standalone"} onClick={() => setMode("standalone")} disabled={starting}>
+          <button type="button" data-active={mode === "standalone"} onClick={() => { setMode("standalone"); setRouteMap(null); }} disabled={starting}>
             <strong>Game review</strong><span>One attempt · no successful send needed</span>
           </button>
-          <button type="button" data-active={mode === "comparison"} onClick={() => setMode("comparison")} disabled={starting}>
+          <button type="button" data-active={mode === "comparison"} onClick={() => { setMode("comparison"); setRouteMap(null); }} disabled={starting}>
             <strong>Compare sends</strong><span>Attempt + successful reference</span>
           </button>
         </section>
@@ -506,6 +517,18 @@ export function AnalyzeCapture() {
           <ClipCard slot="failed" title="Your attempt" description="The attempt you want to understand" clip={failed} busy={pendingInspections.failed > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />
           {mode === "comparison" && <ClipCard slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={pendingInspections.reference > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />}
         </div>
+
+        {failed && !failed.errors.length && (mode === "standalone" || (reference && !reference.errors.length)) && (
+          <RouteColorLock
+            key={`${mode}:${fileFingerprint(failed.file)}:${reference ? fileFingerprint(reference.file) : "none"}`}
+            failedFile={failed.file}
+            failedPose={failed.pose}
+            {...(mode === "comparison" && reference ? { referenceFile: reference.file } : {})}
+            {...(mode === "comparison" && reference ? { referencePose: reference.pose } : {})}
+            disabled={inspecting || starting}
+            onChange={handleRouteMap}
+          />
+        )}
 
         {duplicate && <p className={styles.duplicateWarning} role="alert">These appear to be the same file. Choose a different reference send.</p>}
 

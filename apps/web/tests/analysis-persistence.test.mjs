@@ -367,11 +367,24 @@ function hostedCreatePayload() {
     },
   });
   return {
-    contract_version: "0.1.0",
+    contract_version: "0.2.0",
     client_request_id: "request_hosted_001",
     attempts: {
       failed: { attempt: "failed", asset_id: "asset_hosted_failed", capture: capture(12), client_motion: motion(), client_pose: pose() },
       reference: { attempt: "reference", asset_id: "asset_hosted_reference", capture: capture(14), client_motion: motion(), client_pose: pose() },
+    },
+    route_map: {
+      analyzer_version: "browser-route-color-v1",
+      coordinate_space: "normalized_display_upright",
+      target_color: { space: "oklab", value: [.85, .02, .18], display_hex: "#f1d21c", tolerance: .11 },
+      strict_off_color: true,
+      framing: "fixed_camera_verified",
+      alignment_score: .9,
+      confirmed_at: "2026-07-17T12:00:00.000Z",
+      holds: [
+        { id: "H01", polygon: [[.42, .42], [.58, .42], [.58, .58], [.42, .58]], membership: "target_color", confidence: .9, role: "start", color: { display_hex: "#f1d21c", oklab: [.85, .02, .18], distance: 0 } },
+        { id: "H02", polygon: [[.4, .15], [.6, .15], [.6, .3], [.4, .3]], membership: "target_color", confidence: .9, role: "finish", color: { display_hex: "#f1d21c", oklab: [.85, .02, .18], distance: 0 } },
+      ],
     },
     consent: { analyze_video: true, retain_video: false },
     locale: "en-US",
@@ -405,6 +418,7 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
   const storedRequest = JSON.parse(db.jobs.get(created.job_id).request_json);
   assert.equal(storedRequest.attempts.failed.client_pose, undefined);
   assert.equal(storedRequest.attempts.reference.client_pose, undefined);
+  assert.equal(storedRequest.route_map.holds.length, 2);
   assert.match(db.jobs.get(created.job_id).request_sha256, /^[a-f0-9]{64}$/);
   const storedPose = await persistence.loadPoseEvidence(created.job_id);
   assert.equal(storedPose.failed.evidence.status, "completed");
@@ -467,7 +481,7 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        contract_version: "0.1.0",
+        contract_version: "0.2.0",
         client_request_id: "request_hosted_001",
         asset_ids: {
           failed: created.upload_targets.failed.asset_id,
@@ -509,7 +523,10 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
   assert.equal(resultResponse.status, 200);
   const result = await resultResponse.json();
   assert.equal(result.job_id, created.job_id);
-  assert.equal(result.evidence.pipeline_version, "phone-shared-holds-v1");
+  assert.equal(result.contract_version, "0.2.0");
+  assert.equal(result.evidence.pipeline_version, "phone-color-route-comparison-v2");
+  assert.equal(result.evidence.route.holds.length, 2);
+  assert.equal(result.evidence.route.color_filter.display_hex, "#f1d21c");
   assert(result.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length > 0);
 
   const rangeResponse = await handleHostedIngestionRequest(new Request(

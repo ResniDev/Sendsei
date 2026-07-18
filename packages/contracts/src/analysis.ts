@@ -1,7 +1,35 @@
 import type { AnalysisMode, AttemptKind, CvEvidence, Review } from "./index";
 
-export const ANALYSIS_JOB_CONTRACT_VERSION = "0.1.0" as const;
-export type AnalysisJobContractVersion = typeof ANALYSIS_JOB_CONTRACT_VERSION;
+export const ANALYSIS_JOB_CONTRACT_VERSION = "0.2.0" as const;
+export const LEGACY_ANALYSIS_JOB_CONTRACT_VERSION = "0.1.0" as const;
+export type AnalysisJobContractVersion = typeof ANALYSIS_JOB_CONTRACT_VERSION | typeof LEGACY_ANALYSIS_JOB_CONTRACT_VERSION;
+
+export interface RouteColorSelection {
+  space: "oklab";
+  value: [number, number, number];
+  display_hex: string;
+  tolerance: number;
+}
+
+export interface ConfirmedRouteHold {
+  id: string;
+  polygon: [number, number][];
+  membership: "target_color" | "manual_exception";
+  confidence: number;
+  role?: "start" | "finish" | "unknown";
+  color: { display_hex: string; oklab: [number, number, number]; distance: number };
+}
+
+export interface ConfirmedRouteMap {
+  analyzer_version: "browser-route-color-v1";
+  coordinate_space: "normalized_display_upright";
+  target_color: RouteColorSelection;
+  strict_off_color: true;
+  framing: "standalone" | "fixed_camera_verified";
+  alignment_score?: number;
+  holds: ConfirmedRouteHold[];
+  confirmed_at: string;
+}
 
 export type AnalysisJobState =
   | "queued"
@@ -179,6 +207,7 @@ export interface CreateAnalysisRequest {
   client_request_id: string;
   analysis_mode?: AnalysisMode;
   attempts: { failed: AnalysisAttemptInput; reference?: AnalysisAttemptInput };
+  route_map?: ConfirmedRouteMap;
   consent: {
     analyze_video: true;
     retain_video: boolean;
@@ -357,9 +386,97 @@ function boundedNumberAt(value: unknown, minimum: number, maximum: number, path:
 }
 
 function validateVersion(object: JsonObject, errors: ErrorList): void {
-  if (object.contract_version !== ANALYSIS_JOB_CONTRACT_VERSION) {
-    errors.push(`contract_version must equal ${ANALYSIS_JOB_CONTRACT_VERSION}`);
+  if (![ANALYSIS_JOB_CONTRACT_VERSION, LEGACY_ANALYSIS_JOB_CONTRACT_VERSION].includes(object.contract_version as never)) {
+    errors.push(`contract_version must equal ${LEGACY_ANALYSIS_JOB_CONTRACT_VERSION} or ${ANALYSIS_JOB_CONTRACT_VERSION}`);
   }
+}
+
+function segmentsIntersect(a: number[], b: number[], c: number[], d: number[]): boolean {
+  const cross = (p: number[], q: number[], r: number[]) =>
+    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const abC = cross(a, b, c);
+  const abD = cross(a, b, d);
+  const cdA = cross(c, d, a);
+  const cdB = cross(c, d, b);
+  return ((abC > 0 && abD < 0) || (abC < 0 && abD > 0))
+    && ((cdA > 0 && cdB < 0) || (cdA < 0 && cdB > 0));
+}
+
+function validateRoutePolygon(value: unknown, path: string, errors: ErrorList): void {
+  if (!Array.isArray(value) || value.length < 3 || value.length > 32) {
+    errors.push(`${path} must contain between 3 and 32 points`);
+    return;
+  }
+  value.forEach((point, index) => {
+    if (!Array.isArray(point) || point.length !== 2) {
+      errors.push(`${path}[${index}] must be [x, y]`);
+      return;
+    }
+    unitNumberAt(point[0], `${path}[${index}][0]`, errors);
+    unitNumberAt(point[1], `${path}[${index}][1]`, errors);
+  });
+  for (let first = 0; first < value.length; first += 1) {
+    const firstNext = (first + 1) % value.length;
+    for (let second = first + 1; second < value.length; second += 1) {
+      const secondNext = (second + 1) % value.length;
+      if (first === second || firstNext === second || secondNext === first) continue;
+      if (segmentsIntersect(value[first], value[firstNext], value[second], value[secondNext])) {
+        errors.push(`${path} must not self-intersect`);
+        return;
+      }
+    }
+  }
+}
+
+function validateOklab(value: unknown, path: string, errors: ErrorList): void {
+  if (!Array.isArray(value) || value.length !== 3) {
+    errors.push(`${path} must be [lightness, a, b]`);
+    return;
+  }
+  unitNumberAt(value[0], `${path}[0]`, errors);
+  boundedNumberAt(value[1], -0.5, 0.5, `${path}[1]`, errors);
+  boundedNumberAt(value[2], -0.5, 0.5, `${path}[2]`, errors);
+}
+
+function validateRouteMap(value: unknown, path: string, errors: ErrorList): void {
+  const map = objectAt(value, path, errors);
+  if (!map) return;
+  if (map.analyzer_version !== "browser-route-color-v1") errors.push(`${path}.analyzer_version must equal browser-route-color-v1`);
+  if (map.coordinate_space !== "normalized_display_upright") errors.push(`${path}.coordinate_space must equal normalized_display_upright`);
+  if (map.strict_off_color !== true) errors.push(`${path}.strict_off_color must be true`);
+  enumAt(map.framing, ["standalone", "fixed_camera_verified"], `${path}.framing`, errors);
+  if (map.alignment_score !== undefined) unitNumberAt(map.alignment_score, `${path}.alignment_score`, errors);
+  timestampAt(map.confirmed_at, `${path}.confirmed_at`, errors);
+  const target = objectAt(map.target_color, `${path}.target_color`, errors);
+  if (target) {
+    if (target.space !== "oklab") errors.push(`${path}.target_color.space must equal oklab`);
+    validateOklab(target.value, `${path}.target_color.value`, errors);
+    if (typeof target.display_hex !== "string" || !/^#[0-9a-f]{6}$/i.test(target.display_hex)) errors.push(`${path}.target_color.display_hex must be a hex color`);
+    boundedNumberAt(target.tolerance, 0.02, 0.35, `${path}.target_color.tolerance`, errors);
+  }
+  if (!Array.isArray(map.holds) || map.holds.length < 2 || map.holds.length > 80) {
+    errors.push(`${path}.holds must contain between 2 and 80 confirmed holds`);
+    return;
+  }
+  const ids = new Set<string>();
+  map.holds.forEach((value, index) => {
+    const hold = objectAt(value, `${path}.holds[${index}]`, errors);
+    if (!hold) return;
+    if (stringAt(hold.id, `${path}.holds[${index}].id`, errors) && typeof hold.id === "string") {
+      if (ids.has(hold.id)) errors.push(`${path}.holds must use unique IDs`);
+      ids.add(hold.id);
+    }
+    validateRoutePolygon(hold.polygon, `${path}.holds[${index}].polygon`, errors);
+    enumAt(hold.membership, ["target_color", "manual_exception"], `${path}.holds[${index}].membership`, errors);
+    unitNumberAt(hold.confidence, `${path}.holds[${index}].confidence`, errors);
+    if (hold.role !== undefined) enumAt(hold.role, ["start", "finish", "unknown"], `${path}.holds[${index}].role`, errors);
+    const color = objectAt(hold.color, `${path}.holds[${index}].color`, errors);
+    if (color) {
+      if (typeof color.display_hex !== "string" || !/^#[0-9a-f]{6}$/i.test(color.display_hex)) errors.push(`${path}.holds[${index}].color.display_hex must be a hex color`);
+      validateOklab(color.oklab, `${path}.holds[${index}].color.oklab`, errors);
+      nonNegativeNumberAt(color.distance, `${path}.holds[${index}].color.distance`, errors);
+    }
+  });
 }
 
 function validateCapture(value: unknown, path: string, errors: ErrorList): void {
@@ -640,6 +757,11 @@ export function validateCreateAnalysisRequest(value: unknown): ContractValidatio
   validateVersion(request, errors);
   stringAt(request.client_request_id, "request.client_request_id", errors);
   validateAttempts(request.attempts, "request.attempts", errors);
+  if (request.contract_version === ANALYSIS_JOB_CONTRACT_VERSION) {
+    validateRouteMap(request.route_map, "request.route_map", errors);
+  } else if (request.route_map !== undefined) {
+    validateRouteMap(request.route_map, "request.route_map", errors);
+  }
   const mode = request.analysis_mode ?? "comparison";
   enumAt(mode, ["standalone", "comparison"], "request.analysis_mode", errors);
   const attempts = request.attempts as JsonObject | undefined;
@@ -796,8 +918,8 @@ export function validateGroundedReviewOutput(value: unknown): ContractValidation
   timestampAt(output.generated_at, "grounded_review.generated_at", errors);
   const evidence = objectAt(output.evidence, "grounded_review.evidence", errors);
   const review = objectAt(output.review, "grounded_review.review", errors);
-  if (evidence && evidence.contract_version !== "0.1.0") {
-    errors.push("grounded_review.evidence.contract_version must equal 0.1.0");
+  if (evidence && !["0.1.0", "0.2.0"].includes(evidence.contract_version as string)) {
+    errors.push("grounded_review.evidence.contract_version must equal 0.1.0 or 0.2.0");
   }
   if (evidence) {
     stringAt(evidence.pipeline_version, "grounded_review.evidence.pipeline_version", errors);
@@ -807,8 +929,8 @@ export function validateGroundedReviewOutput(value: unknown): ContractValidation
     if (!Array.isArray(evidence.evidence_frames)) errors.push("grounded_review.evidence.evidence_frames must be an array");
     if (!Array.isArray(evidence.limitations)) errors.push("grounded_review.evidence.limitations must be an array");
   }
-  if (review && review.contract_version !== "0.1.0") {
-    errors.push("grounded_review.review.contract_version must equal 0.1.0");
+  if (review && !["0.1.0", "0.2.0"].includes(review.contract_version as string)) {
+    errors.push("grounded_review.review.contract_version must equal 0.1.0 or 0.2.0");
   }
   if (review) {
     stringAt(review.summary, "grounded_review.review.summary", errors);

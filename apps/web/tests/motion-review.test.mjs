@@ -176,3 +176,34 @@ test("uses a shared candidate hold prefix to surface the first contact-sequence 
   assert.match(output.review.first_divergence.inference, /cannot confirm a physical hold contact/i);
   assert(output.evidence.route.holds.some((hold) => hold.label.startsWith("Shared")));
 });
+
+test("locks v0.2 contacts and beta planning to the confirmed route map", () => {
+  const failed = attempt("failed", motion(12_000, 2_000, 9_000, 0.08));
+  const reference = attempt("reference", motion(12_000, 2_000, 9_000, 0.06));
+  failed.client_pose = contactPose(0.82);
+  reference.client_pose = contactPose(0.52);
+  const rectangle = (x, y) => [[x - .06, y - .06], [x + .06, y - .06], [x + .06, y + .06], [x - .06, y + .06]];
+  const color = { display_hex: "#f1d21c", oklab: [.85, .02, .18], distance: 0 };
+  const routeMap = {
+    analyzer_version: "browser-route-color-v1",
+    coordinate_space: "normalized_display_upright",
+    target_color: { space: "oklab", value: color.oklab, display_hex: color.display_hex, tolerance: .11 },
+    strict_off_color: true,
+    framing: "fixed_camera_verified",
+    alignment_score: .9,
+    confirmed_at: "2026-07-17T12:00:00.000Z",
+    holds: [
+      { id: "Y-START", polygon: rectangle(.72, .55), membership: "target_color", confidence: .9, role: "start", color },
+      { id: "Y-FINISH", polygon: rectangle(.52, .32), membership: "target_color", confidence: .9, role: "finish", color },
+    ],
+  };
+  const output = createMotionGroundedReview("job_color_route", { failed, reference }, "https://sendsei.example", "2026-07-17T12:05:00.000Z", routeMap);
+  assert.equal(validateGroundedReviewOutput(output).valid, true);
+  assert.equal(output.contract_version, "0.2.0");
+  assert.equal(output.evidence.route.holds.length, 2);
+  assert.equal(output.evidence.route.color_filter.display_hex, "#f1d21c");
+  assert(output.evidence.route.graph);
+  const ids = new Set(output.evidence.attempts.failed.phases.flatMap((phase) => phase.contacts.map((contact) => contact.hold_id)));
+  assert([...ids].every((id) => id === "Y-START" || id === "Y-FINISH"));
+  assert(output.evidence.limitations.some((item) => /off-color/i.test(item)));
+});

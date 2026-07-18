@@ -30,6 +30,15 @@ export type ProjectedSupportAnalysis = {
   contactCount: number;
 };
 
+export type ProjectedMovementQuality = {
+  sampleCount: number;
+  pathLength: number;
+  netDisplacement: number;
+  pathEfficiency: number;
+  speedVariation: number;
+  torsoLengthVariation: number;
+};
+
 export const STATIONARY_ENDPOINTS = [
   "left_wrist",
   "right_wrist",
@@ -202,6 +211,64 @@ export function reachAndSpan(
       ? round(wristSpan / torso)
       : null,
   };
+}
+
+export function projectedMovementQuality(frames: PoseEvidenceFrame[]): ProjectedMovementQuality | null {
+  const observations = frames.flatMap((frame) => {
+    const points = poseLandmarkMap(frame);
+    const center = projectedCenterOfMass(points);
+    const centers = bodyCenters(points);
+    const torsoLength = centers.shoulderCenter && centers.hipCenter
+      ? distance2d(centers.shoulderCenter, centers.hipCenter)
+      : null;
+    return center && torsoLength ? [{ timeMs: frame.time_ms, center, torsoLength }] : [];
+  });
+  if (observations.length < 4) return null;
+  const steps = observations.slice(1).map((item, index) => {
+    const previous = observations[index];
+    const distance = distance2d(previous.center, item.center);
+    const seconds = Math.max(0.001, (item.timeMs - previous.timeMs) / 1000);
+    return { distance, speed: distance / seconds };
+  });
+  const pathLength = steps.reduce((total, item) => total + item.distance, 0);
+  const netDisplacement = distance2d(observations[0].center, observations.at(-1)!.center);
+  const meanSpeed = steps.reduce((total, item) => total + item.speed, 0) / steps.length;
+  const speedDeviation = Math.sqrt(steps.reduce((total, item) => total + (item.speed - meanSpeed) ** 2, 0) / steps.length);
+  const torsoLengths = observations.map((item) => item.torsoLength);
+  const meanTorso = torsoLengths.reduce((total, value) => total + value, 0) / torsoLengths.length;
+  const torsoDeviation = Math.sqrt(torsoLengths.reduce((total, value) => total + (value - meanTorso) ** 2, 0) / torsoLengths.length);
+  return {
+    sampleCount: observations.length,
+    pathLength: round(pathLength),
+    netDisplacement: round(netDisplacement),
+    pathEfficiency: round(pathLength > 0.001 ? Math.min(1, netDisplacement / pathLength) : 1),
+    speedVariation: round(meanSpeed > 0.001 ? speedDeviation / meanSpeed : 0),
+    torsoLengthVariation: round(meanTorso > 0.001 ? torsoDeviation / meanTorso : 0),
+  };
+}
+
+export function adaptiveStationaryEndpointContactZones(frames: PoseEvidenceFrame[]): ContactZoneCandidate[] {
+  const torsoLengths = frames.flatMap((frame) => {
+    const centers = bodyCenters(poseLandmarkMap(frame));
+    return centers.shoulderCenter && centers.hipCenter ? [distance2d(centers.shoulderCenter, centers.hipCenter)] : [];
+  }).sort((left, right) => left - right);
+  const scale = torsoLengths[Math.floor(torsoLengths.length / 2)] ?? 0.18;
+  const ordered = [...frames].sort((left, right) => left.time_ms - right.time_ms);
+  const gaps = ordered.slice(1)
+    .map((frame, index) => frame.time_ms - ordered[index].time_ms)
+    .filter((gap) => gap > 0 && Number.isFinite(gap))
+    .sort((left, right) => left - right);
+  const medianGap = gaps[Math.floor(gaps.length / 2)] ?? 250;
+  return stationaryEndpointContactZones(frames, {
+    // Sampling is capped on-device, so long clips naturally have wider frame
+    // gaps. Scale dwell/gap thresholds by measured cadence rather than making
+    // contacts disappear beyond roughly 18 seconds.
+    minimumDurationMs: Math.max(250, Math.round(medianGap * 1.5)),
+    maximumGapMs: Math.min(3_000, Math.max(650, Math.round(medianGap * 1.35))),
+    maximumStep: Math.min(0.05, Math.max(0.014, scale * 0.16)),
+    maximumRadius: Math.min(0.07, Math.max(0.025, scale * 0.3)),
+    candidateRadius: Math.min(0.032, Math.max(0.012, scale * 0.13)),
+  });
 }
 
 function finalizeZone(

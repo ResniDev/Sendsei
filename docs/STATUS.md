@@ -1,6 +1,6 @@
 # Sendsei build status
 
-Updated: 2026-07-17 — projected-support biomechanics iteration
+Updated: 2026-07-17 — color-locked adaptive biomechanics iteration
 
 ## Real capability now
 
@@ -10,6 +10,9 @@ Updated: 2026-07-17 — projected-support biomechanics iteration
 - [x] Upload and retain exactly one source video for standalone jobs rather than duplicating it as a reference.
 - [x] Validate clip type, size, duration, dimensions, duplicates, lighting, detail, and visible pixel motion before upload.
 - [x] Run bundled MediaPipe Pose Landmarker Lite on-device with explicit abstention when decoding, visibility, or runtime support is insufficient.
+- [x] Run an optional adaptive 3–9 fps live 2D pose overlay during camera setup, with measured inference latency and load shedding on constrained phones.
+- [x] Cache route sample frames and OKLab target-distance planes, debounce route sensitivity edits, and reuse one warm batch pose runtime between clips.
+- [x] Concentrate the bounded pose sample budget around measured motion transitions and keep long-clip contact windows cadence-aware.
 - [x] Persist compact pose evidence separately from job metadata with request hashes and idempotency-conflict protection.
 - [x] Upload both source videos to hosted R2 storage, verify expected bytes, and persist durable job state in D1.
 - [x] Retry temporary transfer failures and reconcile job status after phone backgrounding or reconnecting.
@@ -22,6 +25,10 @@ Updated: 2026-07-17 — projected-support biomechanics iteration
 - [x] Detect stationary visible wrist/foot endpoint zones as `candidate` or `ambiguous`; never label them confirmed contacts.
 - [x] Cluster nearby endpoint zones from both attempts into stable shared candidate-hold IDs.
 - [x] Compare candidate contact sequences only after at least one matching shared contact and surface the first differing candidate event.
+- [x] Detect perceptual route-color swatches on-device, vectorize stable color components, and require a user-confirmed route before new analysis jobs.
+- [x] Exclude off-color endpoint zones from contacts, support metrics, divergence evidence, and beta planning while allowing explicit neutral-volume exceptions.
+- [x] Build a deterministic 2D beta graph, prioritizing an observed successful-reference sequence and abstaining when visible pose scale is insufficient.
+- [x] Calibrate computed graph edges against visible limb segments, build observed edges only from same-limb transitions, and exclude failed-attempt edges from computed path search.
 - [x] Fall back to pose-shape or pixel-motion timing when shared contact evidence is not defensible.
 - [x] Deny expired video playback and opportunistically clean expired videos and private pose evidence when a job is accessed.
 - [x] Keep review references constrained to known phase, frame, hold, and metric IDs.
@@ -30,15 +37,16 @@ Updated: 2026-07-17 — projected-support biomechanics iteration
 
 The current analyzer is a functional phone-first prototype. Sparse video frames are decoded and analyzed in the browser before upload. The hosted path stores and verifies either one standalone attempt or an attempt/reference pair, then produces a deterministic review from the compact phone motion/pose evidence.
 
-It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. Candidate hold zones are spatial endpoint clusters, not recognized wall holds or confirmed physical contacts. Projected support, balance margin, and moment arm are normalized 2D proxies—not force, torque, or proof of why a climber fell. The current three phases remain broad setup, movement, and settle windows.
+It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. New jobs use user-confirmed color-segmented wall polygons, but wrist/foot proximity remains a candidate physical contact rather than proof of contact. Projected support, balance margin, moment arm, and beta edges are normalized 2D proxies—not force, torque, wall depth, grip quality, or proof of why a climber fell. The current three phases remain broad setup, movement, and settle windows.
 
 ## Required next work — ordered
 
 ### Critical climbing intelligence
 
-- [ ] Extract a real wall frame and connect the `/confirm` editor to each uploaded job.
-- [ ] Let the user confirm, move, add, or remove actual hold polygons.
-- [ ] Match candidate hand/foot zones against the confirmed shared route map.
+- [x] Extract sampled wall frames and connect route confirmation to each new upload.
+- [x] Let the user confirm, add, include, or exclude actual hold polygons and neutral exceptions.
+- [x] Match candidate hand/foot zones against the confirmed shared route map.
+- [ ] Let the user drag and reshape detected hold polygons.
 - [ ] Let the user correct ambiguous limb-to-hold contacts.
 - [ ] Segment phases from stable contact-state changes rather than three generic motion windows.
 - [ ] Align equivalent phases by shared hold IDs and compare timing/pose inside those phases.
@@ -78,7 +86,7 @@ It does **not** yet run authoritative frame-by-frame CV over the uploaded source
 - Projected body-center/support/moment-arm mechanics: **working, advisory 2D proxies**
 - Visible hold shape and grip type: **schema + abstention groundwork; real hold crops not implemented**
 - Shared candidate hold/contact sequence: **groundwork working, unconfirmed**
-- Real route understanding and corrected contacts: **not implemented**
+- Color-locked route understanding and corrected hold membership: **working prototype**
 - Contact-driven phase alignment and true BetaDiff: **not implemented**
 - Authoritative server video analysis: **not implemented**
 - Production privacy/authentication: **partial**

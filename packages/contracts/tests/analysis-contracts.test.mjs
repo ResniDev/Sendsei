@@ -76,6 +76,41 @@ test("accepts a phone-first create-analysis request", () => {
   assert.deepEqual(validation, { valid: true, errors: [] });
 });
 
+const routeMap = {
+  analyzer_version: "browser-route-color-v1",
+  coordinate_space: "normalized_display_upright",
+  target_color: { space: "oklab", value: [.85, .02, .18], display_hex: "#f1d21c", tolerance: .11 },
+  strict_off_color: true,
+  framing: "standalone",
+  confirmed_at: "2026-07-17T16:00:02.000Z",
+  holds: [
+    { id: "H01", polygon: [[.1, .7], [.2, .7], [.2, .8], [.1, .8]], membership: "target_color", confidence: .9, role: "start", color: { display_hex: "#f1d21c", oklab: [.85, .02, .18], distance: 0 } },
+    { id: "H02", polygon: [[.6, .2], [.7, .2], [.7, .3], [.6, .3]], membership: "manual_exception", confidence: 1, role: "finish", color: { display_hex: "#dddddd", oklab: [.8, 0, 0], distance: .2 } },
+  ],
+};
+
+test("requires and validates a confirmed color route for v0.2 requests", () => {
+  const base = {
+    contract_version: "0.2.0",
+    client_request_id: "phone-route-request",
+    analysis_mode: "standalone",
+    attempts: { failed: { attempt: "failed", asset_id: "asset-failed", capture, client_motion: clientMotion } },
+    consent: { analyze_video: true, retain_video: false },
+  };
+  assert.equal(validateCreateAnalysisRequest({ ...base, route_map: routeMap }).valid, true);
+  const missing = validateCreateAnalysisRequest(base);
+  assert.equal(missing.valid, false);
+  assert(missing.errors.some((error) => error.includes("route_map")));
+
+  const invalid = structuredClone(routeMap);
+  invalid.holds[1].id = "H01";
+  invalid.holds[0].polygon = [[.1, .1], [.3, .3], [.1, .3], [.3, .1]];
+  const result = validateCreateAnalysisRequest({ ...base, route_map: invalid });
+  assert.equal(result.valid, false);
+  assert(result.errors.some((error) => error.includes("unique IDs")));
+  assert(result.errors.some((error) => error.includes("self-intersect")));
+});
+
 test("rejects malformed on-device quality measurements", () => {
   const validation = validateCreateAnalysisRequest({
     contract_version: "0.1.0",

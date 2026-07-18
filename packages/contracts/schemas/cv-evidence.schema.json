@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sendsei.app/contracts/cv-evidence-0.1.0.schema.json",
-  "title": "Sendsei CV Evidence 0.1.0",
+  "$id": "https://sendsei.app/contracts/cv-evidence-0.2.0.schema.json",
+  "title": "Sendsei CV Evidence 0.2.0 (backward compatible)",
   "type": "object",
   "required": ["contract_version", "pipeline_version", "route", "attempts", "divergence_candidates", "evidence_frames", "limitations"],
   "properties": {
-    "contract_version": { "const": "0.1.0" },
+    "contract_version": { "enum": ["0.1.0", "0.2.0"] },
     "pipeline_version": { "type": "string", "minLength": 1 },
     "route": {
       "type": "object",
@@ -13,7 +13,9 @@
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "name": { "type": "string", "minLength": 1 },
-        "holds": { "type": "array", "items": { "$ref": "#/$defs/hold" }, "minItems": 1 }
+        "holds": { "type": "array", "items": { "$ref": "#/$defs/hold" } },
+        "color_filter": { "type": "object" },
+        "graph": { "type": "object" }
       },
       "additionalProperties": false
     },
@@ -47,7 +49,12 @@
             "maxItems": 2
           }
         },
-        "role": { "enum": ["start", "finish", "hand", "foot", "mixed"] }
+        "role": { "enum": ["start", "finish", "hand", "foot", "mixed", "unknown"] },
+        "centroid": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "minItems": 2, "maxItems": 2 },
+        "route_membership": { "enum": ["target_color", "manual_exception"] },
+        "confirmation_source": { "enum": ["user_confirmed", "legacy_endpoint_zone"] },
+        "color": { "type": "object" },
+        "appearance": { "type": "object" }
       },
       "additionalProperties": false
     },
@@ -75,4 +82,3 @@
     }
   }
 }
-

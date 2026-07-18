@@ -5,6 +5,7 @@ import type {
   CaptureQualityReport,
   CreateAnalysisRequest,
   CreateAnalysisResponse,
+  ConfirmedRouteMap,
   ResumableUploadTarget,
 } from "@sendsei/contracts";
 
@@ -203,6 +204,7 @@ async function uploadClip(target: ResumableUploadTarget, file: File, onBytes: (l
 export async function createAnalysisJob(
   sessionId: string,
   clips: AnalysisFiles,
+  routeMap: ConfirmedRouteMap,
   onProgress: (stage: AnalysisClientStage, percent?: number) => void,
   onCreated?: (job: CreateAnalysisResponse) => void,
 ) {
@@ -210,7 +212,7 @@ export async function createAnalysisJob(
   const capturedAt = new Date().toISOString();
   const device = deviceMetadata();
   const payload: CreateAnalysisRequest = {
-    contract_version: "0.1.0",
+    contract_version: "0.2.0",
     client_request_id: clientRequestId,
     analysis_mode: clips.reference ? "comparison" : "standalone",
     attempts: {
@@ -231,6 +233,7 @@ export async function createAnalysisJob(
         ...(clips.reference.pose ? { client_pose: clips.reference.pose } : {}),
       } } : {}),
     },
+    route_map: routeMap,
     consent: { analyze_video: true, retain_video: false },
     locale: navigator.language,
     time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -278,7 +281,7 @@ export async function createAnalysisJob(
     method: "POST",
     headers: { "content-type": "application/json", "x-sendsei-session": sessionId },
     body: JSON.stringify({
-      contract_version: "0.1.0",
+      contract_version: "0.2.0",
       client_request_id: clientRequestId,
       asset_ids: {
         failed: job.upload_targets.failed.asset_id,

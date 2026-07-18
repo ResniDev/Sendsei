@@ -1,6 +1,7 @@
 export type EvidenceQuality = "high" | "medium" | "low" | "insufficient";
 export type AttemptKind = "failed" | "reference";
 export type AnalysisMode = "standalone" | "comparison";
+export type EvidenceContractVersion = "0.1.0" | "0.2.0";
 export type Limb = "left_hand" | "right_hand" | "left_foot" | "right_foot";
 
 export interface Point {
@@ -13,7 +14,15 @@ export interface Hold {
   id: string;
   label: string;
   polygon: [number, number][];
-  role: "start" | "finish" | "hand" | "foot" | "mixed";
+  role: "start" | "finish" | "hand" | "foot" | "mixed" | "unknown";
+  centroid?: [number, number];
+  route_membership?: "target_color" | "manual_exception";
+  confirmation_source?: "user_confirmed" | "legacy_endpoint_zone";
+  color?: {
+    display_hex: string;
+    oklab: [number, number, number];
+    distance: number;
+  };
   appearance?: {
     visible_shape: "compact" | "elongated" | "large_volume" | "small_feature" | "unclassified";
     grip_type: "jug" | "crimp" | "sloper" | "pinch" | "pocket" | "unknown";
@@ -21,6 +30,37 @@ export interface Hold {
     confidence: number;
     note: string;
   };
+}
+
+export interface RouteGraphNode {
+  hold_id: string;
+  centroid: [number, number];
+  role: Hold["role"];
+  role_source: "confirmed" | "inferred" | "unassigned";
+}
+
+export interface RouteGraphEdge {
+  id: string;
+  from_hold_id: string;
+  to_hold_id: string;
+  source: "observed_failed" | "observed_reference" | "computed_2d";
+  score: number;
+  reach_ratio: number;
+  rationale: string;
+}
+
+export interface RoutePlan {
+  source: "reference_observed" | "computed_2d" | "unavailable";
+  hold_ids: string[];
+  confidence: EvidenceQuality;
+  next_options: RouteGraphEdge[];
+  assumptions: string[];
+}
+
+export interface RouteGraph {
+  nodes: RouteGraphNode[];
+  edges: RouteGraphEdge[];
+  suggested: RoutePlan;
 }
 
 export interface Contact {
@@ -81,12 +121,20 @@ export interface EvidenceFrame {
 }
 
 export interface CvEvidence {
-  contract_version: "0.1.0";
+  contract_version: EvidenceContractVersion;
   pipeline_version: string;
   route: {
     id: string;
     name: string;
     holds: Hold[];
+    color_filter?: {
+      display_hex: string;
+      oklab: [number, number, number];
+      tolerance: number;
+      strict_off_color: true;
+      confirmed_at: string;
+    };
+    graph?: RouteGraph;
   };
   attempts: { failed: Attempt; reference?: Attempt };
   divergence_candidates: DivergenceCandidate[];
@@ -105,7 +153,7 @@ export interface TimelineMark {
 }
 
 export interface Review {
-  contract_version: "0.1.0";
+  contract_version: EvidenceContractVersion;
   analysis_mode?: AnalysisMode;
   summary: string;
   first_divergence: {

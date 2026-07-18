@@ -1,3 +1,4 @@
+import type { ConfirmedRouteMap } from "../../../../packages/contracts/src/analysis.ts";
 import type { AttemptKind, Hold, Limb } from "../../../../packages/contracts/src/index.ts";
 import {
   distance2d,
@@ -101,7 +102,7 @@ function candidateSequence(
   zones: ContactZoneCandidate[],
   assignments: Map<string, string>,
 ): CandidateContactEvent[] {
-  const events = zones.map((zone) => ({
+  const events = zones.filter((zone) => assignments.has(zone.zoneId)).map((zone) => ({
     attempt,
     limb: LIMB_FOR_ENDPOINT[zone.endpoint],
     holdId: assignments.get(zone.zoneId)!,
@@ -120,7 +121,7 @@ function candidateSequence(
   ));
 
   return events.reduce<CandidateContactEvent[]>((sequence, event) => {
-    const previous = sequence.at(-1);
+    const previous = sequence.findLast((candidate) => candidate.limb === event.limb);
     if (
       previous
       && previous.limb === event.limb
@@ -134,7 +135,80 @@ function candidateSequence(
     }
     sequence.push({ ...event });
     return sequence;
-  }, []);
+  }, []).sort((left, right) => left.startMs - right.startMs || left.limb.localeCompare(right.limb));
+}
+
+function pointInPolygon(point: Point2D, polygon: [number, number][]) {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
+    const currentPoint = polygon[index];
+    const previousPoint = polygon[previous];
+    if (((currentPoint[1] > point.y) !== (previousPoint[1] > point.y))
+      && point.x < (previousPoint[0] - currentPoint[0]) * (point.y - currentPoint[1])
+        / Math.max(0.000001, previousPoint[1] - currentPoint[1]) + currentPoint[0]) inside = !inside;
+  }
+  return inside;
+}
+
+function pointSegmentDistance(point: Point2D, first: [number, number], second: [number, number]) {
+  const dx = second[0] - first[0];
+  const dy = second[1] - first[1];
+  const denominator = dx * dx + dy * dy;
+  const amount = denominator ? clamp(((point.x - first[0]) * dx + (point.y - first[1]) * dy) / denominator, 0, 1) : 0;
+  return Math.hypot(point.x - (first[0] + amount * dx), point.y - (first[1] + amount * dy));
+}
+
+function distanceToPolygon(point: Point2D, polygon: [number, number][]) {
+  if (pointInPolygon(point, polygon)) return 0;
+  return Math.min(...polygon.map((item, index) => pointSegmentDistance(point, item, polygon[(index + 1) % polygon.length])));
+}
+
+/** Matches endpoint zones only to the user-confirmed color-locked wall map. */
+export function buildConfirmedRouteAnalysis(
+  routeMap: ConfirmedRouteMap,
+  zones: Record<AttemptKind, ContactZoneCandidate[]>,
+): SharedHoldAnalysis {
+  const assignments: SharedHoldAnalysis["assignments"] = { failed: new Map(), reference: new Map() };
+  for (const attempt of ["failed", "reference"] as const) {
+    for (const zone of zones[attempt]) {
+      const matches = routeMap.holds.map((hold) => ({
+        hold,
+        distance: distanceToPolygon(zone.center, hold.polygon),
+      })).filter((candidate) => candidate.distance <= Math.max(0.018, zone.radius + 0.018))
+        .sort((left, right) => left.distance - right.distance || left.hold.id.localeCompare(right.hold.id));
+      const match = matches[0];
+      const runnerUp = matches[1];
+      // A zone that is equally plausible for adjacent polygons is evidence of
+      // ambiguity, not permission to choose one by array order.
+      if (match && (!runnerUp || runnerUp.distance - match.distance >= 0.008)) {
+        assignments[attempt].set(zone.zoneId, match.hold.id);
+      }
+    }
+  }
+  const sequences = {
+    failed: candidateSequence("failed", zones.failed, assignments.failed),
+    reference: candidateSequence("reference", zones.reference, assignments.reference),
+  };
+  const shared = new Set(sequences.failed.map((event) => event.holdId));
+  const sharedHoldCount = new Set(sequences.reference.filter((event) => shared.has(event.holdId)).map((event) => event.holdId)).size;
+  const holds: Hold[] = routeMap.holds.map((hold) => {
+    const centroid: [number, number] = [
+      round(hold.polygon.reduce((sum, point) => sum + point[0], 0) / hold.polygon.length),
+      round(hold.polygon.reduce((sum, point) => sum + point[1], 0) / hold.polygon.length),
+    ];
+    return {
+      id: hold.id,
+      label: hold.membership === "manual_exception" ? "Confirmed neutral-volume exception" : "Confirmed target-color hold",
+      polygon: hold.polygon,
+      role: hold.role ?? "unknown",
+      centroid,
+      route_membership: hold.membership,
+      confirmation_source: "user_confirmed",
+      color: hold.color,
+      appearance: classifyVisibleHoldShape(hold.polygon, "user_confirmed"),
+    };
+  });
+  return { holds, assignments, sequences, sharedHoldCount };
 }
 
 export function buildSharedHoldAnalysis(

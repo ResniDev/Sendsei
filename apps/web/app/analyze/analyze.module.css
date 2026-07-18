@@ -64,6 +64,9 @@
 .livePreview { position: relative; overflow: hidden; margin-top: 13px; border-radius: 12px; background: #20251f; aspect-ratio: 16 / 9; }
 .livePreview[hidden] { display: none; }
 .livePreview video { width: 100%; height: 100%; display: block; object-fit: cover; }
+.liveSkeleton { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.liveSkeleton line { stroke: var(--lime); stroke-width: .006; vector-effect: non-scaling-stroke; opacity: .9; }
+.liveSkeleton circle { fill: #fff; stroke: #172016; stroke-width: .003; vector-effect: non-scaling-stroke; }
 .livePreview > div { position: absolute; inset: 12%; display: grid; place-items: center; border: 1px solid rgba(215, 255, 56, .8); border-radius: 30% 30% 8px 8px; pointer-events: none; }
 .livePreview > div span { padding: 4px 7px; background: rgba(16, 20, 16, .76); color: #eef2e5; font-size: 9px; font-weight: 750; }
 .liveMessage { margin: 12px 0; color: var(--muted); font-size: 11px; line-height: 1.4; }
@@ -74,6 +77,10 @@
 .qualitySummary[data-rating="poor"] { background: #ffe4dc; color: #71331e; }
 .qualitySummary span { font-size: 9px; line-height: 1.25; }
 .qualitySummary b { display: block; color: var(--ink); font-size: 11px; }
+.biomechanicsSummary { margin: 9px 0; padding: 9px 11px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; border-radius: 9px; background: #e8ece5; color: var(--muted); }
+.biomechanicsSummary[data-tracking="true"] { background: rgba(215, 255, 56, .18); }
+.biomechanicsSummary span { font-size: 9px; line-height: 1.25; }
+.biomechanicsSummary b { display: block; color: var(--ink); font-size: 11px; }
 
 .clipStack { display: grid; gap: 14px; }
 .restoring { margin: 0; padding: 9px 12px; border-radius: 8px; background: rgba(215, 255, 56, .2); font-size: 11px; font-weight: 700; }
@@ -109,6 +116,38 @@
 .hiddenInput { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 
 .duplicateWarning { margin: 14px 0 0; padding: 12px 14px; border-left: 4px solid #c55c34; background: #ffe4dc; color: #71331e; font-size: 12px; }
+.routeLock { margin-top: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 19px; background: var(--surface); }
+.routeLockHeading { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.routeLockHeading p { margin: 0 0 4px; color: var(--muted); font-size: 9px; font-weight: 850; letter-spacing: .09em; text-transform: uppercase; }
+.routeLockHeading h2 { margin: 0; font-size: 21px; letter-spacing: -.035em; }
+.routeLockHeading > span { padding: 6px 9px; border-radius: 999px; background: #fff1c9; color: #654c15; font-size: 9px; font-weight: 850; letter-spacing: .05em; text-transform: uppercase; }
+.routeLockHeading > span[data-confirmed="true"] { background: var(--lime); color: var(--ink); }
+.routeLockStatus { margin: 10px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.swatches { display: flex; flex-wrap: wrap; gap: 9px; }
+.swatches button { width: 42px; height: 42px; border: 3px solid var(--surface); border-radius: 50%; box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.swatches button[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--ink); }
+.sensitivity { margin: 14px 0 10px; display: grid; grid-template-columns: auto 1fr 32px; align-items: center; gap: 10px; color: var(--muted); font-size: 10px; font-weight: 750; }
+.sensitivity input { width: 100%; accent-color: var(--ink); }
+.routePreview { position: relative; overflow: hidden; margin-top: 13px; border-radius: 13px; background: #20251f; cursor: default; }
+.routePreview[data-adding="true"] { cursor: crosshair; box-shadow: 0 0 0 3px var(--lime); }
+.routePreview img { width: 100%; display: block; max-height: 520px; object-fit: contain; }
+.routePolygon { position: absolute; min-width: 20px; min-height: 20px; padding: 0; border: 2px solid var(--lime); border-radius: 6px; background: rgba(215, 255, 56, .19); color: var(--paper); cursor: pointer; }
+.routePolygon[data-included="false"] { border-style: dashed; border-color: #ff8265; background: rgba(255, 80, 50, .14); opacity: .6; }
+.routePolygon[data-exception="true"] { border-color: #6fe3ff; background: rgba(80, 210, 255, .2); }
+.routePolygon[data-selected="true"] { box-shadow: 0 0 0 3px var(--paper); }
+.routePolygon span { padding: 2px 4px; border-radius: 4px; background: rgba(16, 20, 16, .78); font-size: 8px; font-weight: 900; }
+.routeTools, .routeSelection { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 7px; }
+.routeTools button, .routeSelection button { min-height: 38px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink); font-size: 10px; font-weight: 780; cursor: pointer; }
+.routeTools button[data-active="true"], .routeSelection button[data-active="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.routeSelection { align-items: center; padding: 10px; border-radius: 10px; background: #ece9df; }
+.routeSelection strong { margin-right: 4px; font-size: 11px; }
+.alignmentGood, .alignmentBad { margin: 10px 0 0; padding: 9px 11px; border-radius: 8px; font-size: 10px; font-weight: 750; }
+.alignmentGood { background: rgba(215, 255, 56, .22); }
+.alignmentBad { background: #ffe4dc; color: #71331e; }
+.routeConfirm { margin-top: 13px; padding-top: 13px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); }
+.routeConfirm span { color: var(--muted); font-size: 10px; }
+.routeConfirm button { min-height: 44px; padding: 0 16px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 11px; font-weight: 820; cursor: pointer; }
+.routeConfirm button:disabled { opacity: .35; cursor: not-allowed; }
 .analysisError { margin: 14px 0 0; padding: 14px 16px; border: 1px solid #d6977f; border-radius: 12px; background: #ffe7df; color: #71331e; }
 .analysisError strong { font-size: 12px; }
 .analysisError p { margin: 5px 0 0; font-size: 11px; line-height: 1.45; }
@@ -143,6 +182,7 @@
   .modePicker { grid-template-columns: 1fr; }
   .cameraGuide { padding: 15px; }
   .liveCheck { padding: 14px; }
+  .biomechanicsSummary { grid-template-columns: repeat(2, 1fr); }
   .clipHeading { padding-inline: 14px; grid-template-columns: 31px minmax(0, 1fr) auto; gap: 8px; }
   .clipHeading h2 { font-size: 18px; }
   .statusPill { padding: 5px 7px; }

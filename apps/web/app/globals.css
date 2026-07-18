@@ -12,6 +12,10 @@
   --radius: 18px;
 }
 
+@media (max-width: 680px) {
+  .route-options { grid-template-columns: 1fr; }
+}
+
 * { box-sizing: border-box; }
 html { background: var(--paper); color: var(--ink); scroll-behavior: smooth; }
 body { margin: 0; background: var(--paper); color: var(--ink); font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -73,6 +77,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .stage-pair.standalone-stage { grid-template-columns: 1fr; max-width: 760px; margin-inline: auto; }
 .standalone-stage .failed .video-surface { border-radius: 12px; }
 .support-span-line { stroke: #7bb8ff; stroke-width: 7; stroke-linecap: round; opacity: .9; vector-effect: non-scaling-stroke; }
+.suggested-route-line { stroke: #d7ff38; stroke-width: 6; stroke-linecap: round; stroke-dasharray: 12 10; opacity: .88; vector-effect: non-scaling-stroke; }
 .moment-arm-line { stroke: #ff784f; stroke-width: 3; stroke-dasharray: 9 7; vector-effect: non-scaling-stroke; }
 .mass-center-point { fill: #fffdf7; stroke: #ff784f; stroke-width: 5; vector-effect: non-scaling-stroke; }
 .player-controls { min-height: 62px; padding: 10px 14px; display: grid; grid-template-columns: auto auto 1fr auto auto; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px; font-size: 11px; font-family: ui-monospace, monospace; }.play-button { width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--ink); color: var(--lime); cursor: pointer; }.player-controls input { width: 100%; accent-color: var(--ink); cursor: pointer; }.jump-button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font: 800 10px/1 Inter, sans-serif; text-transform: uppercase; cursor: pointer; }
@@ -80,6 +85,17 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .evidence-warning { margin-top: 14px; padding: 13px 16px; display: flex; gap: 16px; background: #fff2cf; border-left: 4px solid #e9a32e; font-size: 12px; }.evidence-warning strong { text-transform: uppercase; font-size: 10px; letter-spacing: .06em; }
 .review-grid { margin-top: 64px; display: grid; grid-template-columns: 1.3fr .7fr; gap: 18px; }.divergence-card, .cue-card { padding: clamp(26px, 4vw, 46px); border-radius: var(--radius); }.divergence-card { background: var(--surface); border: 1px solid var(--line); }.card-kicker { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; }.card-kicker strong { padding: 4px 7px; color: var(--ink); background: var(--lime); border-radius: 4px; }.divergence-card h2 { max-width: 800px; margin: 26px 0 34px; font-size: clamp(27px, 4vw, 43px); line-height: 1.08; letter-spacing: -.045em; }.claim { padding: 19px 0; display: grid; grid-template-columns: 100px 1fr; border-top: 1px solid var(--line); }.claim span { font-size: 10px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }.claim p { margin: 0; color: #4c514a; line-height: 1.6; }.claim.observed span { color: #276c9d; }.claim.inferred span { color: #9c512e; }.text-button { margin-top: 15px; padding: 0; border: 0; background: transparent; font-weight: 800; cursor: pointer; }
 .biomechanics-panel { margin-top: 42px; padding: clamp(22px, 4vw, 38px); border: 1px solid var(--line); border-radius: var(--radius); background: #e8e4d8; }
+.route-plan-panel { margin-top: 34px; padding: clamp(22px, 4vw, 38px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--ink); color: var(--paper); }
+.route-plan-heading { display: flex; align-items: center; gap: 14px; }
+.route-plan-heading h2 { margin: 3px 0 0; font-size: clamp(21px, 3vw, 31px); }
+.route-color-chip { width: 44px; height: 44px; flex: 0 0 auto; border: 3px solid var(--paper); border-radius: 50%; }
+.route-plan-panel > p { color: #d6dbd0; line-height: 1.55; }
+.route-options { margin: 18px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.route-options article { padding: 14px; border: 1px solid #4d554a; border-radius: 12px; background: #252b24; }
+.route-options strong, .route-options span { display: block; }
+.route-options span { margin-top: 4px; color: var(--lime); font-size: 10px; font-weight: 800; }
+.route-options p { margin: 10px 0 0; color: #bdc4b8; font-size: 11px; line-height: 1.45; }
+.route-plan-panel small { display: block; color: #9ca598; line-height: 1.5; }
 .biomechanics-heading { display: grid; grid-template-columns: 1fr minmax(250px, .7fr); gap: 30px; align-items: end; }
 .biomechanics-heading h2 { margin: 0; max-width: 650px; font-size: clamp(24px, 4vw, 38px); line-height: 1; letter-spacing: -.045em; }
 .biomechanics-heading > p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }

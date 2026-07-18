@@ -3,7 +3,7 @@ import type { OnDevicePoseEvidence } from "@sendsei/contracts";
 
 import {
   buildPoseFrameObservation,
-  selectPoseSampleTimestamps,
+  selectAdaptivePoseTimestamps,
   SENDSEI_POSE_LANDMARK_NAMES,
   summarizePoseCoverage,
   type PoseFrameObservation,
@@ -19,6 +19,7 @@ export type BrowserPoseOptions = {
   maximumSampleDimension?: number;
   minimumVisibility?: number;
   minimumUsableFrameRatio?: number;
+  priorityTimestampsMs?: number[];
   signal?: AbortSignal;
 };
 
@@ -93,18 +94,49 @@ async function seekVideo(video: HTMLVideoElement, seconds: number, signal?: Abor
 
 const yieldToPhone = () => new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0));
 
+let modelAvailability: Promise<boolean> | null = null;
+let sharedLandmarker: Promise<PoseLandmarker> | null = null;
+let runtimeClockMs = 0;
+let analysisQueue: Promise<void> = Promise.resolve();
+
 async function bundledModelAvailable(): Promise<boolean> {
+  if (modelAvailability) return modelAvailability;
+  modelAvailability = (async () => {
   try {
     const response = await fetch(POSE_MODEL_PATH, { method: "HEAD", cache: "force-cache" });
     return response.ok;
   } catch {
     return false;
   }
+  })();
+  return modelAvailability;
 }
 
 export { selectPoseSampleTimestamps } from "./pose-evidence";
 
-export async function analyzeBrowserPose(
+async function getSharedLandmarker(): Promise<PoseLandmarker> {
+  if (!sharedLandmarker) {
+    sharedLandmarker = (async () => {
+      const { FilesetResolver, PoseLandmarker } = await import("@mediapipe/tasks-vision");
+      const vision = await FilesetResolver.forVisionTasks(POSE_WASM_ROOT);
+      return PoseLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: POSE_MODEL_PATH, delegate: "CPU" },
+        runningMode: "VIDEO",
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.5,
+        minPosePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+        outputSegmentationMasks: false,
+      });
+    })().catch((error) => {
+      sharedLandmarker = null;
+      throw error;
+    });
+  }
+  return sharedLandmarker;
+}
+
+async function analyzeBrowserPoseNow(
   media: Blob,
   options: BrowserPoseOptions = {},
 ): Promise<OnDevicePoseEvidence> {
@@ -151,17 +183,7 @@ export async function analyzeBrowserPose(
     }
 
     try {
-      const { FilesetResolver, PoseLandmarker } = await import("@mediapipe/tasks-vision");
-      const vision = await FilesetResolver.forVisionTasks(POSE_WASM_ROOT);
-      landmarker = await PoseLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: POSE_MODEL_PATH, delegate: "CPU" },
-        runningMode: "VIDEO",
-        numPoses: 1,
-        minPoseDetectionConfidence: 0.5,
-        minPosePresenceConfidence: 0.5,
-        minTrackingConfidence: 0.5,
-        outputSegmentationMasks: false,
-      });
+      landmarker = await getSharedLandmarker();
     } catch (error) {
       return abstain(
         "runtime_unavailable",
@@ -171,11 +193,16 @@ export async function analyzeBrowserPose(
       );
     }
 
-    const automaticCount = Math.min(24, Math.max(8, Math.ceil(video.duration * 1.25)));
-    const timestamps = selectPoseSampleTimestamps(
+    const navigatorHints = navigator as Navigator & { deviceMemory?: number };
+    const constrainedDevice = (navigatorHints.hardwareConcurrency ?? 8) <= 4
+      || (navigatorHints.deviceMemory ?? 8) <= 4;
+    const automaticCount = Math.min(24, Math.max(8, Math.ceil(video.duration * (constrainedDevice ? 0.8 : 1.25))));
+    const timestamps = selectAdaptivePoseTimestamps(
       durationMs,
       options.sampleCount ?? automaticCount,
+      options.priorityTimestampsMs,
     );
+    const inferenceBaseMs = runtimeClockMs + 100;
     for (const timestampMs of timestamps) {
       if (options.signal?.aborted) {
         return abstain("analysis_aborted", "Pose analysis was cancelled.", durationMs, true);
@@ -187,7 +214,7 @@ export async function analyzeBrowserPose(
       );
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
       try {
-        const result = landmarker.detectForVideo(canvas, timestampMs);
+        const result = landmarker.detectForVideo(canvas, inferenceBaseMs + timestampMs);
         observations.push(buildPoseFrameObservation(
           timestampMs,
           result.landmarks[0],
@@ -204,6 +231,7 @@ export async function analyzeBrowserPose(
       }
       await yieldToPhone();
     }
+    runtimeClockMs = inferenceBaseMs + durationMs;
 
     const coverage = summarizePoseCoverage(observations);
     const minimumRatio = Math.min(1, Math.max(0.1, options.minimumUsableFrameRatio ?? 0.3));
@@ -241,11 +269,6 @@ export async function analyzeBrowserPose(
       durationMs,
     );
   } finally {
-    try {
-      landmarker?.close();
-    } catch {
-      // Cleanup failure cannot turn measured evidence into a different result.
-    }
     video.removeAttribute("src");
     video.load();
     canvas.width = 1;
@@ -254,3 +277,13 @@ export async function analyzeBrowserPose(
   }
 }
 
+/** Serializes access to one warm model instance to avoid duplicate WASM/model
+ * memory on mobile while preserving MediaPipe VIDEO timestamps. */
+export function analyzeBrowserPose(
+  media: Blob,
+  options: BrowserPoseOptions = {},
+): Promise<OnDevicePoseEvidence> {
+  const run = analysisQueue.then(() => analyzeBrowserPoseNow(media, options));
+  analysisQueue = run.then(() => undefined, () => undefined);
+  return run;
+}

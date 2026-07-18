@@ -55,6 +55,7 @@ function ReviewStage({
   kind,
   phase,
   holds,
+  graph,
   time,
   videoUrl,
   videoRef,
@@ -65,6 +66,7 @@ function ReviewStage({
   kind: AttemptKind;
   phase: Phase;
   holds: CvEvidence["route"]["holds"];
+  graph?: CvEvidence["route"]["graph"];
   time: number;
   videoUrl: string;
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -89,6 +91,8 @@ function ReviewStage({
     centerX: (Math.min(...contactCenters.map((point) => point.x)) + Math.max(...contactCenters.map((point) => point.x))) / 2,
   } : null;
   const hasVideo = playableVideoUrl(videoUrl);
+  const suggestedPairs = graph?.suggested.hold_ids.slice(1).map((to, index) => ({ from: graph.suggested.hold_ids[index], to })) ?? [];
+  const graphNodes = new Map(graph?.nodes.map((node) => [node.hold_id, node.centroid]) ?? []);
 
   return (
     <article className={`review-stage ${kind}`}>
@@ -110,6 +114,11 @@ function ReviewStage({
           />
         ) : <div className="stage-grid" />}
         <svg viewBox="0 0 1000 700" preserveAspectRatio="none" aria-label={`${kind} pose and hold overlay`}>
+          {suggestedPairs.map((edge) => {
+            const from = graphNodes.get(edge.from);
+            const to = graphNodes.get(edge.to);
+            return from && to ? <line key={`${edge.from}-${edge.to}`} x1={from[0] * 1000} y1={from[1] * 700} x2={to[0] * 1000} y2={to[1] * 700} className="suggested-route-line" /> : null;
+          })}
           {holds.map((hold) => (
             <polygon
               key={hold.id}
@@ -233,8 +242,8 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
         <div className="review-status"><span className="quality-dot" /> Evidence quality: <strong>{review.first_divergence.evidence_quality}</strong></div>
       </header>
       <div className={`stage-pair ${standalone ? "standalone-stage" : ""}`}>
-        <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} time={time} videoUrl={evidence.attempts.failed.video_url} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} standalone={standalone} />
-        {reference && referencePhase && <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} time={referenceTime} videoUrl={reference.video_url} videoRef={referenceVideoRef} />}
+        <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} graph={evidence.route.graph} time={time} videoUrl={evidence.attempts.failed.video_url} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} standalone={standalone} />
+        {reference && referencePhase && <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} graph={evidence.route.graph} time={referenceTime} videoUrl={reference.video_url} videoRef={referenceVideoRef} />}
       </div>
       <div className="player-controls">
         <button className="play-button" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause comparison" : "Play comparison"}>{playing ? "Ⅱ" : "▶"}</button>
@@ -251,6 +260,24 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
         ))}
       </div>
       {qualityReason && <div className="evidence-warning"><strong>Evidence note</strong><span>{qualityReason}</span></div>}
+
+      {evidence.route.color_filter && (
+        <section className="route-plan-panel" aria-label="Color-locked route and plausible beta">
+          <div className="route-plan-heading">
+            <span className="route-color-chip" style={{ backgroundColor: evidence.route.color_filter.display_hex }} />
+            <div><p className="eyebrow">Confirmed color-locked route</p><h2>{evidence.route.holds.length} holds drive this analysis.</h2></div>
+          </div>
+          {evidence.route.graph?.suggested.source === "unavailable" ? (
+            <p>Visible pose scale was insufficient for a route suggestion. Confirmed-hold contact analysis remains available.</p>
+          ) : (
+            <>
+              <p><strong>{evidence.route.graph?.suggested.source === "reference_observed" ? "Successful reference sequence" : "Plausible 2D sequence"}:</strong> {evidence.route.graph?.suggested.hold_ids.join(" → ") || "No complete sequence found"}</p>
+              {Boolean(evidence.route.graph?.suggested.next_options.length) && <div className="route-options">{evidence.route.graph!.suggested.next_options.map((option) => <article key={option.id}><strong>{option.from_hold_id} → {option.to_hold_id}</strong><span>{Math.round(option.score * 100)}% relative rank</span><p>{option.rationale}</p></article>)}</div>}
+            </>
+          )}
+          <small>These are image-plane estimates, not an optimal beta. Wall angle, depth, grip quality, force, and fatigue are not modeled.</small>
+        </section>
+      )}
 
       {biomechanics.length > 0 && (
         <section className="biomechanics-panel" aria-label="Visible 2D biomechanics for the current phase">

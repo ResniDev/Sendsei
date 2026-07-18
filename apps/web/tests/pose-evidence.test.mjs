@@ -6,6 +6,7 @@ import { validateCreateAnalysisRequest } from "../../../packages/contracts/src/a
 import {
   buildPoseFrameObservation,
   MEDIAPIPE_POSE_LANDMARK_NAMES,
+  selectAdaptivePoseTimestamps,
   selectPoseSampleTimestamps,
   SENDSEI_POSE_LANDMARK_NAMES,
   summarizePoseCoverage,
@@ -53,6 +54,14 @@ test("selects monotonically increasing midpoint samples between 6 and 24", () =>
   const capped = selectPoseSampleTimestamps(45_000, 100);
   assert.equal(capped.length, 24);
   assert(capped.every((value, index) => index === 0 || value > capped[index - 1]));
+});
+
+test("keeps a bounded baseline while adding motion-priority pose samples", () => {
+  const timestamps = selectAdaptivePoseTimestamps(30_000, 16, [4_000, 4_250, 12_000, 28_000]);
+  assert(timestamps.length <= 16);
+  assert(timestamps.includes(4_000));
+  assert(timestamps.includes(12_000));
+  assert(timestamps.every((value, index) => index === 0 || value > timestamps[index - 1]));
 });
 
 test("compact pose evidence validates inside the shared ingestion contract", () => {

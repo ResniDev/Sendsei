@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  adaptiveStationaryEndpointContactZones,
   bodyCenters,
   jointAngleDegrees,
   projectedCenterOfMass,
@@ -130,4 +131,14 @@ test("does not call a moving endpoint a contact-zone candidate", () => {
     poseFrame(400, { left_wrist: point(0.5, 0.2) }),
   ];
   assert.deepEqual(stationaryEndpointContactZones(frames), []);
+});
+
+test("keeps stationary contact windows on a 45 second mobile sample budget", () => {
+  const frames = Array.from({ length: 24 }, (_, index) => (
+    poseFrame(Math.round((index + .5) * 45_000 / 24), { left_wrist: point(.3 + index % 2 * .001, .4) })
+  ));
+  const zones = adaptiveStationaryEndpointContactZones(frames);
+  assert.equal(zones.length, 1);
+  assert.equal(zones[0].endpoint, "left_wrist");
+  assert(zones[0].sampleCount >= 3);
 });

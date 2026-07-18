@@ -166,6 +166,47 @@ export function poseLandmarkMap(
   return Object.fromEntries(entries);
 }
 
+/**
+ * Visibility-weighted temporal smoothing with an image-speed outlier gate.
+ * Missing landmarks remain missing; the smoother never fills an occlusion.
+ */
+export function stabilizePoseFrames(
+  frames: PoseEvidenceFrame[],
+  configured: { smoothing?: number; maximumImageSpeedPerSecond?: number } = {},
+): PoseEvidenceFrame[] {
+  const smoothing = Math.min(0.85, Math.max(0.2, configured.smoothing ?? 0.56));
+  const maximumSpeed = Math.min(3, Math.max(0.4, configured.maximumImageSpeedPerSecond ?? 1.35));
+  const previous: Array<{ point: PoseLandmarkSample; timeMs: number } | null> = Array(SENDSEI_POSE_LANDMARK_NAMES.length).fill(null);
+  return [...frames].sort((left, right) => left.time_ms - right.time_ms).map((frame) => ({
+    time_ms: frame.time_ms,
+    points: frame.points.map((point, index) => {
+      const last = previous[index];
+      if (!point) {
+        previous[index] = null;
+        return null;
+      }
+      if (!last) {
+        previous[index] = { point, timeMs: frame.time_ms };
+        return point;
+      }
+      const elapsedSeconds = Math.max(0.001, (frame.time_ms - last.timeMs) / 1000);
+      const speed = Math.hypot(point[0] - last.point[0], point[1] - last.point[1]) / elapsedSeconds;
+      if (speed > maximumSpeed) {
+        previous[index] = null;
+        return null;
+      }
+      const alpha = Math.min(0.9, Math.max(0.3, smoothing * point[2]));
+      const stabilized: PoseLandmarkSample = [
+        round(last.point[0] + (point[0] - last.point[0]) * alpha),
+        round(last.point[1] + (point[1] - last.point[1]) * alpha),
+        round(Math.min(point[2], last.point[2] + 0.08)),
+      ];
+      previous[index] = { point: stabilized, timeMs: frame.time_ms };
+      return stabilized;
+    }),
+  }));
+}
+
 export function selectPoseSampleTimestamps(durationMs: number, requestedCount: number): number[] {
   if (!Number.isFinite(durationMs) || durationMs <= 0) return [];
   const count = Math.round(Math.min(24, Math.max(6, requestedCount)));
@@ -173,4 +214,29 @@ export function selectPoseSampleTimestamps(durationMs: number, requestedCount: n
     { length: count },
     (_, index) => Math.round(((2 * index + 1) * durationMs) / (2 * count)),
   );
+}
+
+/**
+ * Keeps the mobile sample budget bounded while concentrating observations at
+ * motion/contact transitions supplied by the inexpensive motion pass.
+ */
+export function selectAdaptivePoseTimestamps(
+  durationMs: number,
+  requestedCount: number,
+  priorityTimestampsMs: number[] = [],
+): number[] {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return [];
+  const count = Math.round(Math.min(24, Math.max(6, requestedCount)));
+  const priorities = [...new Set(priorityTimestampsMs
+    .filter((value) => Number.isFinite(value) && value >= 0 && value <= durationMs)
+    .map(Math.round))]
+    .sort((left, right) => left - right)
+    .slice(0, Math.min(8, count - 6));
+  const baseline = selectPoseSampleTimestamps(durationMs, count - priorities.length);
+  const merged = [...baseline, ...priorities].sort((left, right) => left - right)
+    .reduce<number[]>((values, value) => {
+      if (!values.length || value - values.at(-1)! >= 25) values.push(value);
+      return values;
+    }, []);
+  return merged.slice(0, count);
 }

@@ -1,11 +1,12 @@
 import type {
   AnalysisAttemptInput,
-  AttemptKind,
   CompletedVideoEvidence,
   GroundedReviewOutput,
   OnDevicePoseEvidence,
+  ConfirmedRouteMap,
 } from "../../../../packages/contracts/src/analysis.ts";
 import type {
+  AttemptKind,
   CvEvidence,
   EvidenceQuality,
   LandmarkFrame,
@@ -18,20 +19,23 @@ import {
   bodyCenters,
   jointAngleDegrees,
   projectedCenterOfMass,
+  projectedMovementQuality,
   projectedSupportAnalysis,
   reachAndSpan,
-  stationaryEndpointContactZones,
+  adaptiveStationaryEndpointContactZones,
   torsoLeanDegrees,
   type ContactZoneCandidate,
 } from "./pose-biomechanics.ts";
-import { poseLandmarkMap, type PoseEvidenceFrame } from "./pose-evidence.ts";
+import { poseLandmarkMap, stabilizePoseFrames, type PoseEvidenceFrame } from "./pose-evidence.ts";
 import {
   buildSharedHoldAnalysis,
+  buildConfirmedRouteAnalysis,
   firstCandidateContactDivergence,
   LIMB_FOR_ENDPOINT,
   type CandidateContactDivergence,
   type SharedHoldAnalysis,
 } from "./shared-hold-analysis.ts";
+import { buildRouteBetaGraph } from "./route-beta-graph.ts";
 
 type CompletedAttempt = AnalysisAttemptInput & {
   client_motion: CompletedVideoEvidence;
@@ -51,6 +55,18 @@ function metric(id: string, label: string, value: number, unit: Metric["unit"], 
 
 function completedPose(attempt: CompletedAttempt) {
   return attempt.client_pose?.status === "completed" ? attempt.client_pose : null;
+}
+
+const stabilizedFrames = new WeakMap<object, PoseEvidenceFrame[]>();
+
+function allPoseFrames(attempt: CompletedAttempt): PoseEvidenceFrame[] {
+  const pose = completedPose(attempt);
+  if (!pose) return [];
+  const cached = stabilizedFrames.get(pose);
+  if (cached) return cached;
+  const frames = stabilizePoseFrames(pose.frames);
+  stabilizedFrames.set(pose, frames);
+  return frames;
 }
 
 function evidenceQuality(attempt: CompletedAttempt): EvidenceQuality {
@@ -85,7 +101,7 @@ function attemptFacts(attempt: CompletedAttempt) {
 }
 
 function poseFrames(attempt: CompletedAttempt, startMs: number, endMs: number): PoseEvidenceFrame[] {
-  return completedPose(attempt)?.frames.filter((frame) => frame.time_ms >= startMs && frame.time_ms <= endMs) ?? [];
+  return allPoseFrames(attempt).filter((frame) => frame.time_ms >= startMs && frame.time_ms <= endMs);
 }
 
 function landmarkFrame(frame: PoseEvidenceFrame): LandmarkFrame {
@@ -249,6 +265,34 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[], zones: ContactZoneCand
     unit: "ratio",
     description: "Horizontal body-center offset from candidate support center divided by visible torso length; this is not torque or force.",
   });
+  const movementQuality = projectedMovementQuality(frames);
+  if (movementQuality) {
+    specs.push({
+      suffix: "MASS-CENTER-PATH",
+      label: "Projected mass-center path length",
+      value: movementQuality.pathLength,
+      unit: "normalized",
+      description: "Total sampled 2D path length of the body-center proxy in video widths; it is not calibrated distance.",
+    }, {
+      suffix: "PATH-EFFICIENCY",
+      label: "Projected path directness",
+      value: movementQuality.pathEfficiency,
+      unit: "ratio",
+      description: "Net body-center displacement divided by sampled 2D path length; higher is more direct in the image, not necessarily better technique.",
+    }, {
+      suffix: "SPEED-VARIATION",
+      label: "Projected speed variation",
+      value: movementQuality.speedVariation,
+      unit: "ratio",
+      description: "Variation of sampled body-center image speed relative to its mean; frame spacing and perspective affect it.",
+    }, {
+      suffix: "TORSO-SCALE-VARIATION",
+      label: "Visible torso-scale variation",
+      value: movementQuality.torsoLengthVariation,
+      unit: "ratio",
+      description: "Variation in visible shoulder-to-hip length used as a perspective and tracking-quality warning, not body compression.",
+    });
+  }
   return specs;
 }
 
@@ -387,23 +431,53 @@ export function createStandaloneMotionReview(
   attempt: CompletedAttempt,
   origin: string,
   generatedAt = new Date().toISOString(),
+  routeMap?: ConfirmedRouteMap,
 ): GroundedReviewOutput {
   const facts = attemptFacts(attempt);
   const pose = completedPose(attempt);
-  const zones = pose ? stationaryEndpointContactZones(pose.frames) : [];
-  const holdAnalysis = buildSharedHoldAnalysis({ failed: zones, reference: [] });
-  const phases = attemptPhases("failed", attempt, zones, holdAnalysis.assignments.failed);
+  const stableFrames = allPoseFrames(attempt);
+  const zones = pose ? adaptiveStationaryEndpointContactZones(stableFrames) : [];
+  const holdAnalysis = routeMap
+    ? buildConfirmedRouteAnalysis(routeMap, { failed: zones, reference: [] })
+    : buildSharedHoldAnalysis({ failed: zones, reference: [] });
+  const filteredZones = routeMap ? zones.filter((zone) => holdAnalysis.assignments.failed.has(zone.zoneId)) : zones;
+  const phases = attemptPhases("failed", attempt, filteredZones, holdAnalysis.assignments.failed);
   const quality = evidenceQuality(attempt);
   const sequence = holdAnalysis.sequences.failed;
-  const balanceMoment = pose?.frames.map((frame) => {
-    const activeContacts = zones
+  const balanceSignals = stableFrames.map((frame) => {
+    const activeContacts = filteredZones
       .filter((zone) => frame.time_ms >= zone.startMs && frame.time_ms <= zone.endMs)
       .map((zone) => zone.center);
-    const support = projectedSupportAnalysis(poseLandmarkMap(frame), activeContacts);
-    return support ? { frame, support } : null;
+    const landmarks = poseLandmarkMap(frame);
+    const support = projectedSupportAnalysis(landmarks, activeContacts);
+    const centers = bodyCenters(landmarks);
+    const torsoScale = centers.shoulderCenter && centers.hipCenter
+      ? Math.hypot(centers.shoulderCenter.x - centers.hipCenter.x, centers.shoulderCenter.y - centers.hipCenter.y)
+      : null;
+    return support && torsoScale ? { frame, support, normalizedMargin: support.signedBalanceMargin / torsoScale } : null;
   }).filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((left, right) => left.support.signedBalanceMargin - right.support.signedBalanceMargin)[0];
-  const hasProjectedBalanceSignal = Boolean(balanceMoment && balanceMoment.support.signedBalanceMargin < -0.015);
+    .sort((left, right) => left.frame.time_ms - right.frame.time_ms);
+  const sustainedExcursions: typeof balanceSignals[] = [];
+  let excursion: typeof balanceSignals = [];
+  const finishExcursion = () => {
+    if (excursion.length >= 2 && excursion.at(-1)!.frame.time_ms - excursion[0].frame.time_ms >= 200) {
+      sustainedExcursions.push(excursion);
+    }
+    excursion = [];
+  };
+  balanceSignals.forEach((signal) => {
+    if (signal.normalizedMargin >= -0.075) {
+      finishExcursion();
+      return;
+    }
+    const previous = excursion.at(-1);
+    if (previous && signal.frame.time_ms - previous.frame.time_ms > 2_500) finishExcursion();
+    excursion.push(signal);
+  });
+  finishExcursion();
+  const balanceMoment = sustainedExcursions.flat()
+    .sort((left, right) => left.normalizedMargin - right.normalizedMargin)[0];
+  const hasProjectedBalanceSignal = Boolean(balanceMoment);
   const gaps = sequence.slice(1).map((event, index) => ({
     from: sequence[index],
     to: event,
@@ -426,14 +500,14 @@ export function createStandaloneMotionReview(
     ? `${longestTransition.from.limb.replace("_", " ")} near ${longestTransition.from.holdId} to ${longestTransition.to.limb.replace("_", " ")} near ${longestTransition.to.holdId}`
     : null;
   const summary = hasProjectedBalanceSignal
-    ? "The projected body-mass center moves outside the horizontal candidate-support span at the highlighted sample."
+    ? "The projected body-mass center remains outside the horizontal candidate-support span across consecutive samples."
     : hasMeaningfulPause
     ? `The clearest review moment is a ${facts.longestStallMs} ms still window.`
     : transitionText
       ? `The clearest review moment is the candidate transition from ${transitionText}.`
       : "The clearest review moment is the highest sampled motion window.";
   const observation = hasProjectedBalanceSignal
-    ? `The weighted 2D body-center proxy is ${Math.abs(balanceMoment!.support.signedBalanceMargin).toFixed(3)} frame widths outside the horizontal span of ${balanceMoment!.support.contactCount} simultaneous stationary endpoint candidates; the normalized gravity moment-arm proxy is ${balanceMoment!.support.gravityMomentArmProxy.toFixed(3)}.`
+    ? `Across a sustained sampled excursion, the weighted 2D body-center proxy reaches ${Math.abs(balanceMoment!.support.signedBalanceMargin).toFixed(3)} frame widths outside the horizontal span of ${balanceMoment!.support.contactCount} simultaneous stationary endpoint candidates; the normalized gravity moment-arm proxy is ${balanceMoment!.support.gravityMomentArmProxy.toFixed(3)}.`
     : hasMeaningfulPause
     ? `The phone measured a ${facts.longestStallMs} ms low-motion window during this attempt.`
     : transitionText
@@ -458,21 +532,35 @@ export function createStandaloneMotionReview(
           cue: "Keep continuous intent through the highlighted movement window.",
           drill: "Replay the highlighted moment, choose the next visible action, and record three controlled repetitions without adding a pause.",
         };
+  const routeGraph = routeMap ? buildRouteBetaGraph(holdAnalysis.holds, holdAnalysis.sequences, stableFrames, false) : undefined;
+  const version = routeMap ? "0.2.0" as const : "0.1.0" as const;
   const limitations = [
     pose
       ? "Pose landmarks are sparse 2D observations; they cannot measure force, wall depth, fatigue, pain, or prove technical error."
       : "Pose evidence was unavailable, so this review uses visible pixel-motion timing only.",
-    "Candidate hand and foot zones do not confirm physical hold contact or route membership.",
+    routeMap
+      ? "Only user-confirmed target-color holds and explicit neutral-volume exceptions are used; contact remains a 2D candidate."
+      : "Candidate hand and foot zones do not confirm physical hold contact or route membership.",
     "Without a reference send, highlighted moments are attention priorities, not proof that another technique would succeed.",
     "Camera movement, occlusion, perspective, and loose clothing can change the measurements.",
   ];
   const evidence: CvEvidence = {
-    contract_version: "0.1.0",
-    pipeline_version: pose ? "phone-standalone-pose-v1" : "phone-standalone-motion-v1",
+    contract_version: version,
+    pipeline_version: routeMap ? "phone-color-route-v2" : pose ? "phone-standalone-pose-v1" : "phone-standalone-motion-v1",
     route: {
       id: `phone-standalone-${jobId}`,
-      name: "Single-attempt game review",
+      name: routeMap ? "Color-locked route review" : "Single-attempt game review",
       holds: holdAnalysis.holds,
+      ...(routeMap ? {
+        color_filter: {
+          display_hex: routeMap.target_color.display_hex,
+          oklab: routeMap.target_color.value,
+          tolerance: routeMap.target_color.tolerance,
+          strict_off_color: true as const,
+          confirmed_at: routeMap.confirmed_at,
+        },
+        graph: routeGraph,
+      } : {}),
     },
     attempts: {
       failed: {
@@ -505,7 +593,7 @@ export function createStandaloneMotionReview(
     { id: "T-END", phase_id: "P3", at_ms: facts.mainEnd, label: "Movement ends", category: "calculated", note: "Last sustained visible movement window.", metric_ids: ["F-STALL"] },
   ];
   const review: Review = {
-    contract_version: "0.1.0",
+    contract_version: version,
     analysis_mode: "standalone",
     summary,
     first_divergence: {
@@ -522,7 +610,7 @@ export function createStandaloneMotionReview(
     drill: cue.drill,
     limitations,
   };
-  const output: GroundedReviewOutput = { contract_version: "0.1.0", job_id: jobId, generated_at: generatedAt, evidence, review };
+  const output: GroundedReviewOutput = { contract_version: version, job_id: jobId, generated_at: generatedAt, evidence, review };
   const validation = validateGroundedReviewOutput(output);
   if (!validation.valid) throw new Error(`standalone_review_invalid: ${validation.errors.join("; ")}`);
   return output;
@@ -533,17 +621,24 @@ export function createMotionGroundedReview(
   attempts: Record<AttemptKind, CompletedAttempt>,
   origin: string,
   generatedAt = new Date().toISOString(),
+  routeMap?: ConfirmedRouteMap,
 ): GroundedReviewOutput {
   const failed = attemptFacts(attempts.failed);
   const reference = attemptFacts(attempts.reference);
   const failedPose = completedPose(attempts.failed);
   const referencePose = completedPose(attempts.reference);
-  const failedZones = failedPose ? stationaryEndpointContactZones(failedPose.frames) : [];
-  const referenceZones = referencePose ? stationaryEndpointContactZones(referencePose.frames) : [];
-  const sharedHolds = buildSharedHoldAnalysis({ failed: failedZones, reference: referenceZones });
+  const failedStableFrames = allPoseFrames(attempts.failed);
+  const referenceStableFrames = allPoseFrames(attempts.reference);
+  const failedZones = failedPose ? adaptiveStationaryEndpointContactZones(failedStableFrames) : [];
+  const referenceZones = referencePose ? adaptiveStationaryEndpointContactZones(referenceStableFrames) : [];
+  const sharedHolds = routeMap
+    ? buildConfirmedRouteAnalysis(routeMap, { failed: failedZones, reference: referenceZones })
+    : buildSharedHoldAnalysis({ failed: failedZones, reference: referenceZones });
+  const filteredFailedZones = routeMap ? failedZones.filter((zone) => sharedHolds.assignments.failed.has(zone.zoneId)) : failedZones;
+  const filteredReferenceZones = routeMap ? referenceZones.filter((zone) => sharedHolds.assignments.reference.has(zone.zoneId)) : referenceZones;
   const contactDivergence = firstCandidateContactDivergence(sharedHolds);
-  const failedPhases = attemptPhases("failed", attempts.failed, failedZones, sharedHolds.assignments.failed);
-  const referencePhases = attemptPhases("reference", attempts.reference, referenceZones, sharedHolds.assignments.reference);
+  const failedPhases = attemptPhases("failed", attempts.failed, filteredFailedZones, sharedHolds.assignments.failed);
+  const referencePhases = attemptPhases("reference", attempts.reference, filteredReferenceZones, sharedHolds.assignments.reference);
   const quality: EvidenceQuality = evidenceQuality(attempts.failed) === "medium"
     && evidenceQuality(attempts.reference) === "medium" ? "medium" : "low";
   const poseComparison = strongestPoseComparison(failedPhases, referencePhases);
@@ -563,20 +658,39 @@ export function createMotionGroundedReview(
   const failedVisible = failedFrame ? Object.keys(poseLandmarkMap(failedFrame)) : [];
   const referenceVisible = referenceFrame ? Object.keys(poseLandmarkMap(referenceFrame)) : [];
   const hasPose = Boolean(failedPose && referencePose);
+  const routeGraph = routeMap ? buildRouteBetaGraph(
+    sharedHolds.holds,
+    sharedHolds.sequences,
+    [...failedStableFrames, ...referenceStableFrames],
+    true,
+  ) : undefined;
+  const version = routeMap ? "0.2.0" as const : "0.1.0" as const;
   const limitations = [
     hasPose
       ? "Pose landmarks are sampled, 2D model observations; they are not calibrated wall depth, force, load, fatigue, or a diagnosis."
       : "Pose evidence was unavailable for one or both clips, so this comparison falls back to phone motion timing.",
-    "Colored endpoint zones are stationary hand/foot candidates only. They do not confirm a physical hold or contact.",
+    routeMap
+      ? "Off-color endpoint zones are excluded. Confirmed polygons establish route membership, not physical contact."
+      : "Colored endpoint zones are stationary hand/foot candidates only. They do not confirm a physical hold or contact.",
     "Occlusion, loose clothing, camera movement, perspective, and different framing can change the measurements.",
   ];
   const evidence: CvEvidence = {
-    contract_version: "0.1.0",
-    pipeline_version: hasPose ? "phone-shared-holds-v1" : "phone-motion-v1",
+    contract_version: version,
+    pipeline_version: routeMap ? "phone-color-route-comparison-v2" : hasPose ? "phone-shared-holds-v1" : "phone-motion-v1",
     route: {
       id: `phone-comparison-${jobId}`,
-      name: "Shared phone candidate hold map",
+      name: routeMap ? "Color-locked route comparison" : "Shared phone candidate hold map",
       holds: sharedHolds.holds,
+      ...(routeMap ? {
+        color_filter: {
+          display_hex: routeMap.target_color.display_hex,
+          oklab: routeMap.target_color.value,
+          tolerance: routeMap.target_color.tolerance,
+          strict_off_color: true as const,
+          confirmed_at: routeMap.confirmed_at,
+        },
+        graph: routeGraph,
+      } : {}),
     },
     attempts: {
       failed: { video_url: mediaUrl("failed"), duration_ms: failed.durationMs, phases: failedPhases },
@@ -604,7 +718,7 @@ export function createMotionGroundedReview(
     : poseComparison?.observation
     ?? `Measured visible movement windows were ${failed.activeWindowMs} ms (failed) and ${reference.activeWindowMs} ms (reference); mean pixel-motion energy was ${failed.meanMotion} and ${reference.meanMotion}.`;
   const review: Review = {
-    contract_version: "0.1.0",
+    contract_version: version,
     summary: contactDivergence
       ? "The candidate hand/foot sequence first differs at the highlighted transition."
       : poseComparison
@@ -634,7 +748,7 @@ export function createMotionGroundedReview(
     limitations,
   };
   const output: GroundedReviewOutput = {
-    contract_version: "0.1.0",
+    contract_version: version,
     job_id: jobId,
     generated_at: generatedAt,
     evidence,
