@@ -19,6 +19,7 @@ CONFIRM_FRAMES = 15     # ~0.5 s persistent overlap
 CANDIDATE_FRAMES = 6    # ~0.2 s: kept as candidate (fast bumps can be real)
 AMBIGUOUS_VIS = 0.45    # mean visibility below this -> ambiguous
 STILL_SPEED = 0.008     # normalized units/frame: endpoint considered "still"
+REGRAB_GAP_MS = 700     # same limb+hold events closer than this merge into one
 
 LIMBS = ("left_hand", "right_hand", "left_foot", "right_foot")
 
@@ -34,6 +35,7 @@ class ContactEvent:
     start_idx: int
     end_idx: int         # inclusive
     reasons: list[str] = field(default_factory=list)
+    regrab_count: int = 1  # original overlap runs merged into this event
 
 
 def _containing_hold(x: float, y: float, holds: list[dict]) -> str | None:
@@ -78,7 +80,57 @@ def detect_contacts(tracks: dict[str, Track], holds: dict) -> list[ContactEvent]
             events.append(_classify(track, limb, hold_id, k, end))
             k = end + 1
 
-    return [e for e in events if e is not None]
+    return merge_regrabs([e for e in events if e is not None])
+
+
+_STATUS_RANK = {"ambiguous": 0, "candidate": 1, "confirmed": 2}
+
+
+def merge_regrabs(events: list[ContactEvent]) -> list[ContactEvent]:
+    """Merge same limb+hold events separated by a short gap into one event.
+
+    Only merges when the limb did not contact any other hold during the gap
+    (otherwise the limb genuinely moved away and back). The number of original
+    runs is preserved in `regrab_count` so readjustments stay observable data.
+    """
+    by_limb: dict[str, list[ContactEvent]] = {}
+    for e in sorted(events, key=lambda e: (e.limb, e.start_ms, e.hold_id)):
+        by_limb.setdefault(e.limb, []).append(e)
+
+    merged: list[ContactEvent] = []
+    for limb in sorted(by_limb):
+        seq = by_limb[limb]
+        out: list[ContactEvent] = []
+        for e in seq:
+            prev = out[-1] if out else None
+            gap = e.start_ms - prev.end_ms if prev is not None else -1
+            if (prev is not None and prev.hold_id == e.hold_id
+                    and 0 <= gap < REGRAB_GAP_MS
+                    and not _moved_elsewhere(seq, e.hold_id, prev.end_ms, e.start_ms)):
+                prev.end_ms, prev.end_idx = e.end_ms, e.end_idx
+                if _STATUS_RANK[e.status] > _STATUS_RANK[prev.status]:
+                    prev.status = e.status
+                prev.confidence = max(prev.confidence, e.confidence)
+                prev.regrab_count += e.regrab_count
+                prev.reasons = _dedupe_reasons(
+                    prev.reasons + e.reasons + [f"merged regrab (gap {gap} ms)"])
+                continue
+            out.append(e)
+        merged.extend(out)
+    return sorted(merged, key=lambda e: (e.start_ms, e.limb, e.hold_id))
+
+
+def _moved_elsewhere(seq: list[ContactEvent], hold_id: str, gap_start: int, gap_end: int) -> bool:
+    return any(e.hold_id != hold_id and e.start_ms < gap_end and e.end_ms > gap_start
+               for e in seq)
+
+
+def _dedupe_reasons(reasons: list[str]) -> list[str]:
+    seen: list[str] = []
+    for r in reasons:
+        if r not in seen:
+            seen.append(r)
+    return seen
 
 
 def _classify(track: Track, limb: str, hold_id: str, start: int, end: int) -> ContactEvent | None:

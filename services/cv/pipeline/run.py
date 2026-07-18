@@ -15,12 +15,63 @@ from .contacts import detect_contacts
 from .io import load_holds, load_tracks
 from .phases import segment_phases
 from .smoothing import smooth_all
+from .topout import detect_analysis_end, truncate_events
 
 BASE_LIMITATIONS = [
     "All measurements are 2D image-plane observations from a single fixed camera; "
     "depth, force, and definitive causality are not observable.",
     "Hold polygons are human-authored and pending confirmation.",
 ]
+
+
+def analyze(landmarks: Path, holds_path: Path, video: Path, out_dir: Path,
+            verbose: bool = True) -> Path:
+    raw_tracks, meta = load_tracks(landmarks)
+    tracks = smooth_all(raw_tracks)
+    holds = load_holds(holds_path)
+
+    events = detect_contacts(tracks, holds)
+    clip_end_ms = int(raw_tracks["hip"].time_ms[-1])
+    analysis_end_ms, topout_notes = detect_analysis_end(events, holds, clip_end_ms)
+    events = truncate_events(events, analysis_end_ms)
+    segs = segment_phases(events, tracks, holds, analysis_end_ms)
+
+    if verbose:
+        print(f"\n{meta['source_video']}: {len(events)} contact events, {len(segs)} phases")
+        for e in events:
+            print(f"  {e.limb:<11} {e.hold_id:<4} {e.status:<10} conf={e.confidence:.2f} "
+                  f"{e.start_ms}-{e.end_ms}ms"
+                  + (f"  [{'; '.join(e.reasons)}]" if e.reasons else ""))
+        print()
+
+    attempt = evidence.build_attempt(segs, tracks, "R", clip_end_ms, video_url="",
+                                     analysis_end_ms=analysis_end_ms)
+    flags_by_phase = {p["phase_id"]: p["flags"] for p in attempt["phases"]}
+
+    if verbose:
+        for p in attempt["phases"]:
+            state = ", ".join(f"{c['limb'].split('_')[0][0].upper()}"
+                              f"{c['limb'].split('_')[1][0].upper()}:{c['hold_id']}"
+                              for c in p["contacts"] if c["status"] == "confirmed")
+            flags = " ".join(f"<{f['kind']}>" for f in p["flags"])
+            print(f"  {p['phase_id']:<3} {p['start_ms']:>6}-{p['end_ms']:<6} "
+                  f"{p['evidence_quality']:<7} {p['label']}  [{state}] {flags}")
+            for r in p["low_quality_reasons"]:
+                print(f"        - {r}")
+        for km in attempt["key_moments"]:
+            print(f"  * key moment #{km['rank']}: {km['kind']} in {km['phase_id']} "
+                  f"at {km['time_ms']} ms")
+        for note in topout_notes:
+            print(f"  ! {note}")
+
+    frames = evidence.build_evidence_frames(
+        segs, tracks, holds, video, "reference", "R", out_dir, fps=meta["fps"],
+        flags_by_phase=flags_by_phase)
+    doc = evidence.assemble(holds, attempt, frames, None, [], BASE_LIMITATIONS + topout_notes)
+    path = evidence.write(doc, out_dir)
+    if verbose:
+        print(f"\nContract-valid evidence -> {path} ({len(frames)} evidence frames)")
+    return path
 
 
 def main() -> None:
@@ -31,35 +82,20 @@ def main() -> None:
     ap.add_argument("--holds", type=Path, required=True)
     ap.add_argument("--video", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("out"))
+    ap.add_argument("--self-check", action="store_true",
+                    help="run the pipeline twice and fail unless the outputs are byte-identical")
     args = ap.parse_args()
 
-    raw_tracks, meta = load_tracks(args.landmarks)
-    tracks = smooth_all(raw_tracks)
-    holds = load_holds(args.holds)
+    path = analyze(args.landmarks, args.holds, args.video, args.out)
 
-    events = detect_contacts(tracks, holds)
-    clip_end_ms = int(raw_tracks["hip"].time_ms[-1])
-    segs = segment_phases(events, tracks, holds, clip_end_ms)
-
-    print(f"\n{meta['source_video']}: {len(events)} contact events, {len(segs)} phases")
-    for e in events:
-        print(f"  {e.limb:<11} {e.hold_id:<4} {e.status:<10} conf={e.confidence:.2f} "
-              f"{e.start_ms}-{e.end_ms}ms" + (f"  [{'; '.join(e.reasons)}]" if e.reasons else ""))
-    print()
-    for s in segs:
-        state = ", ".join(f"{c.limb.split('_')[0][0].upper()}{c.limb.split('_')[1][0].upper()}:{c.hold_id}"
-                          for c in s.contacts if c.status == "confirmed")
-        print(f"  {s.phase_id:<3} {s.start_ms:>6}-{s.end_ms:<6} {s.evidence_quality:<7} "
-              f"{s.label}  [{state}]")
-        for r in s.low_quality_reasons:
-            print(f"        - {r}")
-
-    attempt = evidence.build_attempt(segs, tracks, "R", clip_end_ms, video_url="")
-    frames = evidence.build_evidence_frames(
-        segs, tracks, holds, args.video, "reference", "R", args.out, fps=meta["fps"])
-    doc = evidence.assemble(holds, attempt, frames, None, [], BASE_LIMITATIONS)
-    path = evidence.write(doc, args.out)
-    print(f"\nContract-valid evidence -> {path} ({len(frames)} evidence frames)")
+    if args.self_check:
+        second = analyze(args.landmarks, args.holds, args.video,
+                         args.out / "self_check", verbose=False)
+        if path.read_bytes() == second.read_bytes():
+            print("self-check OK: two runs produced byte-identical cv_evidence.json")
+        else:
+            print("self-check FAILED: outputs differ between runs")
+            sys.exit(1)
 
 
 if __name__ == "__main__":
