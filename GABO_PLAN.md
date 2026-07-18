@@ -3,6 +3,26 @@
 **Owner:** Gabo. **Scope:** everything that turns two videos into deterministic, reproducible evidence.
 **Companion docs:** `BUILD_PLAN_YOU_GABO.md` (shared plan), `SENDSEI_TECH_STACK.md` (architecture decisions), `SENDSEI_HACKATHON_STRATEGY.md` (product/rules).
 
+## Status — updated Jul 18
+
+**Done**
+
+- [x] Environment: FFmpeg, Python 3.12 venv, MediaPipe Heavy model. OpenAI credits requested.
+- [x] Phase 0 spike (`services/cv/spike/`): normalize, pose extraction, contact-sheet visualizer, overlay video renderer (`render_video.py`).
+- [x] Pose gate **passed** on the real reference clip (`sucessTrim`, 35.6 s): pose in 91% of frames, hands/feet track credibly.
+- [x] Contract mirror (`contracts.py`) aligned with the frozen `cv-evidence.schema.json` 0.1.0; round-trips the partner's fixture.
+- [x] Phase 1 pipeline (`services/cv/pipeline/`): smoothing, contact detection with reasons, phase segmentation, evidence quality, 2D metrics, contract-valid `cv_evidence.json` + annotated evidence frames.
+- [x] Demo hold map (`data/holds.demo.json`) authored from dwell-cluster analysis — **pending human confirmation** against `data/wall_dwell.png`.
+- [x] Local analysis worker (`services/cv/worker/`, FastAPI) implementing `analysis-job.schema.json`: jobs, dev uploads, progress stages, media serving, result with review (GPT via `REVIEW_URL` or labeled stub). Smoke-tested end to end; path-traversal hardened. Web connects via `ANALYSIS_PIPELINE_URL=http://127.0.0.1:8787`.
+
+**Blocked / pending**
+
+- [ ] **Failed-attempt clip** — the biggest gap. Same boulder, same tripod position. Until then the failed slot carries real-but-duplicate or placeholder data, clearly labeled in `limitations`.
+- [ ] Phase 2 BetaDiff (divergence detection) — next build item.
+- [ ] Phase tuning: 18 phases is fragmented (foot shuffles) and the post-top-out descent is still analyzed.
+- [ ] Jul 20 infra: R2, Modal deploy, Supabase job store, retention/deletion (local worker stands in meanwhile).
+- [ ] Shared decisions with partner: hold map confirmation, contact `status` vocabulary (`confirmed/ambiguous` vs `candidate/uncertain`), product sentence, demo divergence definition.
+
 ---
 
 ## 1. Mission
