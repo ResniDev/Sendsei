@@ -3,7 +3,13 @@
 Turns climbing videos into `cv_evidence.json`: landmarks, contacts, phases,
 alignment and evidence frames. See `../../GABO_PLAN.md` for the day-by-day plan.
 
-Currently: **Phase 0 spike** (normalize → pose → visual check).
+Currently: **single-attempt review timeline** (pipeline `cv-0.2.0` + review
+reel + local worker). One command reproduces every demo artifact:
+
+```powershell
+cd services\cv
+.\demo.ps1     # pipeline (self-checked) -> negative examples -> review reel
+```
 
 ## Setup (Windows, once)
 
@@ -48,6 +54,34 @@ The demo hold map (`data/holds.demo.json`) was authored from dwell-cluster
 analysis (`data/wall_dwell.png` shows the clusters over the wall frame) and is
 **pending human confirmation**.
 
+The document carries `pipeline_version` and `evidence_hash` (sha256 of its
+canonical JSON, hash field excluded) so a demo artifact can be traced to the
+exact pipeline output that produced it.
+
+## Review reel
+
+Chess.com-style review video rendered strictly from `cv_evidence.json` + the
+normalized clip — hold polygons with active-contact highlighting, per-phase
+pose sample, timeline bar (phase ticks, flag pins, ranked key-moment pins,
+playhead), mechanical event banners with the flag's evidence frame inset, and
+a top-out freeze quoting the limitation. No advice, causality, or narrative.
+
+```powershell
+.venv\Scripts\python.exe -m pipeline.render_review --evidence out\cv_evidence.json `
+    --video spike\sucessTrim_norm.mp4 --out out\review_reel.mp4 --intro
+```
+
+Two runs on the same inputs produce a byte-identical MP4 (on the same
+FFmpeg/x264 build — pin the build when deploying).
+
+## Negative examples
+
+`python -m pipeline.negatives --evidence out\cv_evidence.json --out
+out\negative_examples.json` extracts every moment the pipeline downgraded or
+abstained (low/insufficient phases and flags, non-confirmed contacts) plus
+documented dataset gaps — grounding for when the GPT reviewer must qualify
+rather than interpret.
+
 ## Worker (ANALYSIS_PIPELINE_URL)
 
 Local implementation of the `analysis-job.schema.json` contract that
@@ -60,7 +94,9 @@ Local implementation of the `analysis-job.schema.json` contract that
 Point the web app at it with `ANALYSIS_PIPELINE_URL=http://127.0.0.1:8787`.
 Endpoints: `POST /v1/analysis/jobs`, `PUT /v1/analysis/uploads/{asset}`,
 `POST /v1/analysis/jobs/{id}/uploads-complete`, `GET /v1/analysis/jobs/{id}`,
-`GET .../result`, plus frame/video serving for the review UI. Optional env:
+`GET .../result`, plus frame/video serving for the review UI, and
+`GET .../review-reel.mp4` (lazily rendered + cached; **proposed** addition to
+the analysis-job contract, pending partner sign-off). Optional env:
 `ANALYSIS_PIPELINE_TOKEN` (bearer auth), `REVIEW_URL` (web /api/reviews for the
 GPT-grounded review; a labeled deterministic stub is used when unset),
 `HOLDS_PATH`, `WORKER_PUBLIC_URL`.

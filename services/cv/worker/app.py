@@ -238,6 +238,29 @@ async def get_video(job_id: str, kind: str) -> FileResponse:
     return FileResponse(path, media_type="video/mp4")
 
 
+_reel_lock = threading.Lock()
+
+
+@app.get("/v1/analysis/jobs/{job_id}/review-reel.mp4")
+async def get_review_reel(job_id: str) -> FileResponse:
+    # PROPOSED additive endpoint — not yet part of analysis-job.schema.json;
+    # needs partner sign-off before the web app depends on it. Rendered
+    # lazily from the job's evidence + normalized reference clip and cached.
+    job = _get_job(job_id)
+    if job["state"] != "succeeded":
+        raise HTTPException(409, f"job is {job['state']}, not succeeded")
+    base = _job_dir(job_id)
+    out = base / "review_reel.mp4"
+    if not out.is_file():
+        from pipeline.render_review import render as render_reel
+        with _reel_lock:
+            if not out.is_file():
+                render_reel(base / "evidence" / "cv_evidence.json",
+                            base / "work" / "reference_norm.mp4", out,
+                            attempt_key="reference", intro=True)
+    return FileResponse(out, media_type="video/mp4")
+
+
 def _process_job(job: dict) -> None:
     job_id = job["job_id"]
     base = _job_dir(job_id)
@@ -279,6 +302,7 @@ def _process_job(job: dict) -> None:
         for frame in doc["evidence_frames"]:
             frame["image_url"] = (f"{_public_url()}/v1/analysis/jobs/{job_id}/frames/"
                                   f"{frame['frame_id']}.png")
+        evidence_mod.stamp_hash(doc)  # URLs changed since assemble()
         (base / "evidence" / "cv_evidence.json").parent.mkdir(exist_ok=True)
         (base / "evidence" / "cv_evidence.json").write_text(json.dumps(doc, indent=2))
 

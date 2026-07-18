@@ -21,6 +21,12 @@
 - [x] Timeline flags (`pipeline/timeline.py`): `regrab | long_dwell | quick_execution | high_sway | low_visibility | crux_candidate`, fixed thresholds, evidence quality + reasons, plus a top-3 `key_moments` ranking. All additive within frozen contract v0.1.0 (phase objects are free-form).
 - [x] Evidence frames per flagged moment; `run.py --self-check` determinism gate (two runs byte-identical). Pipeline version `cv-0.2.0`.
 - [x] Worker stub review now emits deterministic `timeline_marks` from the flags and anchors `first_divergence` on the top key moment — demo is presentable with zero API keys; partner connects `REVIEW_URL`/OpenAI key and GPT annotations swap in over the same data.
+- [x] **Review reel** (`pipeline/render_review.py`): chess.com-style MP4 rendered strictly from `cv_evidence.json` + the normalized clip — hold polygons with active-contact highlighting, per-phase pose sample, timeline bar (progress fill, phase ticks, flag pins with fixed glyph/color per kind, ranked key-moment pins, playhead, contact-state line), mechanical banner cards with the flag's evidence frame inset, top-out freeze quoting the limitation, optional intro card. Byte-identical across runs; shared drawing helpers extracted to `pipeline/draw.py` without changing evidence-frame output.
+- [x] `evidence_hash` (sha256 of canonical JSON) stamped into the document; worker re-stamps after rewriting frame URLs. UTF-8 read fix in `io.py` (route name was mojibake on Windows, and Windows/Linux runs would have differed).
+- [x] Negative-examples pack (`pipeline/negatives.py`): every downgraded/abstained moment + documented dataset gaps, for the GPT reviewer's abstain behavior.
+- [x] `demo.ps1` — one command reproduces pipeline (self-checked) + negatives + reel.
+- [x] Worker `GET /v1/analysis/jobs/{id}/review-reel.mp4` (lazy render + cache) — **proposed** contract addition, pending partner sign-off.
+- [x] `infra/` scaffolding code-complete (Modal app, R2 presign + CORS, Supabase schema, runbook) — **not deployed**; deploy is the Jul 20 task.
 
 **Blocked / pending**
 

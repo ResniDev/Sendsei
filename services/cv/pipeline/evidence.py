@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -12,15 +13,10 @@ import contracts
 from . import PIPELINE_VERSION
 from . import timeline
 from .contacts import ContactEvent
+from .draw import POINT_NAMES, draw_hold, draw_outlined_text, draw_point
 from .io import Track
 from .metrics import phase_metrics
 from .phases import PhaseSeg
-
-POINT_NAMES = ("left_hand", "right_hand", "left_foot", "right_foot", "hip")
-HOLD_COLOR = (60, 200, 255)
-POINT_COLOR = {"left_hand": (0, 220, 0), "right_hand": (0, 220, 0),
-               "left_foot": (255, 220, 0), "right_foot": (255, 220, 0),
-               "hip": (255, 255, 255)}
 
 
 def _contract_contact(e: ContactEvent) -> dict:
@@ -45,18 +41,13 @@ def _draw_frame(video: cv2.VideoCapture, frame_index: int, tracks: dict[str, Tra
     ok, img = video.read()
     if not ok:
         return False
-    h, w = img.shape[:2]
     for hold in holds["holds"]:
-        pts = (hold["_poly"] * [w, h]).astype(int)
-        cv2.polylines(img, [pts], True, HOLD_COLOR, 2)
-        cv2.putText(img, hold["id"], tuple(pts[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, HOLD_COLOR, 2)
+        draw_hold(img, hold["id"], hold["_poly"])
     for name in POINT_NAMES:
         tr = tracks[name]
         if frame_index < len(tr.x) and not np.isnan(tr.x[frame_index]):
-            p = (int(tr.x[frame_index] * w), int(tr.y[frame_index] * h))
-            cv2.circle(img, p, 7, POINT_COLOR[name], -1)
-    cv2.putText(img, frame_id, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 0), 5)
-    cv2.putText(img, frame_id, (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255, 255, 255), 2)
+            draw_point(img, name, float(tr.x[frame_index]), float(tr.y[frame_index]))
+    draw_outlined_text(img, frame_id, (10, 40))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out_path), img)
     return True
@@ -154,7 +145,18 @@ def assemble(holds: dict, reference_attempt: dict, reference_frames: list[dict],
         "evidence_frames": failed_frames + reference_frames,
         "limitations": limitations,
     }
+    stamp_hash(doc)
     contracts.CvEvidence.model_validate(doc)  # raise before writing anything invalid
+    return doc
+
+
+def stamp_hash(doc: dict) -> dict:
+    """Set `evidence_hash` to the sha256 of the document's canonical JSON
+    (hash field excluded). Callers that mutate the document afterwards
+    (e.g. the worker rewriting frame URLs) must re-stamp before writing."""
+    doc.pop("evidence_hash", None)
+    payload = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    doc["evidence_hash"] = f"sha256:{hashlib.sha256(payload).hexdigest()}"
     return doc
 
 
