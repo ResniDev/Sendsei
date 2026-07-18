@@ -11,3 +11,27 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 apps/web/.git-starter-backup/
+
+# Python (services/cv)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# ML models (downloaded by services/cv/spike/download_model.py)
+*.task
+
+# Media — never commit raw video; consented demo fixtures are the only exception
+*.mp4
+*.mov
+*.avi
+*.mkv
+!packages/fixtures/**/*.mp4
+
+# Pipeline outputs
+services/cv/out/
+services/cv/spike/*.jpg
+services/cv/spike/*.png
+services/cv/spike/*.landmarks.json
+Thumbs.db

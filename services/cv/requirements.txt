@@ -1,0 +1,8 @@
+# Python <= 3.12 required (MediaPipe has no 3.13/3.14 wheels). Use: py -3.12 -m venv .venv
+mediapipe>=0.10.14
+opencv-python>=4.9
+numpy>=1.26
+scipy>=1.12
+pydantic>=2.7
+fastapi>=0.111
+uvicorn>=0.30
