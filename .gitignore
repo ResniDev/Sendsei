@@ -31,4 +31,7 @@ venv/
 
 # Pipeline outputs
 services/cv/out/
+services/cv/spike/*.jpg
+services/cv/spike/*.png
+services/cv/spike/*.landmarks.json
 Thumbs.db
