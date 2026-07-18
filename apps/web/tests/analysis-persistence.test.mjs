@@ -509,7 +509,7 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
   assert.equal(resultResponse.status, 200);
   const result = await resultResponse.json();
   assert.equal(result.job_id, created.job_id);
-  assert.equal(result.evidence.pipeline_version, "phone-pose-motion-v1");
+  assert.equal(result.evidence.pipeline_version, "phone-shared-holds-v1");
   assert(result.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length > 0);
 
   const rangeResponse = await handleHostedIngestionRequest(new Request(
@@ -633,4 +633,37 @@ test("expired videos and pose evidence are redacted together", async () => {
   assert.equal(redacted.evidence_json, "null");
   assert.equal(redacted.evidence_sha256, "pose-hash-failed");
   assert.equal(redacted.deleted_at, "2026-07-17T12:02:00.000Z");
+});
+
+test("an expired review video is denied and cleaned up on access", async () => {
+  const db = new FakeD1();
+  const r2 = new FakeR2();
+  const input = fixture({
+    retentionUntil: "2026-07-17T12:01:00.000Z",
+    evidenceDeleteAfter: "2026-07-17T12:01:00.000Z",
+  });
+  const persistence = new AnalysisPersistence(db, r2);
+  await persistence.createJob(input);
+  Object.assign(db.jobs.get(input.jobId), { state: "succeeded", result_object_key: "analysis/result.json" });
+  for (const asset of db.assets.values()) asset.upload_state = "verified";
+  r2.objects.set(input.assets.failed.objectKey, {
+    size: 12,
+    etag: "failed",
+    httpMetadata: { contentType: "video/mp4" },
+    bytes: new Uint8Array(12),
+  });
+
+  const response = await handleHostedIngestionRequest(new Request(
+    `https://sendsei.example/api/analysis/jobs/${input.jobId}/videos/failed`,
+  ), { DB: db, UPLOADS: r2 }, {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now: () => new Date("2026-07-17T12:02:00.000Z"),
+  });
+
+  assert.equal(response.status, 410);
+  assert.equal((await response.json()).error.code, "video_unavailable");
+  assert(r2.deleted.includes(input.assets.failed.objectKey));
+  assert.equal(db.assets.get(input.assets.failed.assetId).upload_state, "deleted");
 });

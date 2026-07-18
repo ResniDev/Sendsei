@@ -91,6 +91,17 @@ export function bodyCenters(
   };
 }
 
+export function torsoLeanDegrees(
+  landmarks: Partial<Record<PoseLandmarkName, Point2D>>,
+): number | null {
+  const centers = bodyCenters(landmarks);
+  if (!centers.shoulderCenter || !centers.hipCenter) return null;
+  const horizontal = centers.shoulderCenter.x - centers.hipCenter.x;
+  const vertical = centers.hipCenter.y - centers.shoulderCenter.y;
+  if (Math.hypot(horizontal, vertical) <= Number.EPSILON) return null;
+  return round(Math.atan2(horizontal, vertical) * 180 / Math.PI);
+}
+
 export function reachAndSpan(
   landmarks: Partial<Record<PoseLandmarkName, Point2D>>,
 ): ReachAndSpan {

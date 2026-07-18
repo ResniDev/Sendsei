@@ -60,6 +60,7 @@ export interface HostedIngestionServices {
     completeUploads: import("./analysis-persistence").AnalysisPersistence["completeUploads"];
     loadPoseEvidence: import("./analysis-persistence").AnalysisPersistence["loadPoseEvidence"];
     markSucceededWithResult: import("./analysis-persistence").AnalysisPersistence["markSucceededWithResult"];
+    deleteExpiredMedia: import("./analysis-persistence").AnalysisPersistence["deleteExpiredMedia"];
   };
   validateCreate(value: unknown): ValidationResult;
   validateComplete(value: unknown): ValidationResult;
@@ -475,7 +476,9 @@ async function handleVideo(
   attempt: AttemptKind,
   store: HostedIngestionServices["persistence"],
   uploads: HostedUploadsBucket,
+  now: Date,
 ): Promise<Response> {
+  await store.deleteExpiredMedia(jobId, now.toISOString());
   const persisted = await store.getJob(jobId);
   if (!persisted) return errorResponse("job_not_found", "This analysis job does not exist.", 404);
   if (persisted.job.state !== "succeeded") return errorResponse("video_not_ready", "This video is not ready for review.", 409, true);
@@ -514,7 +517,9 @@ async function handleResult(
   jobId: string,
   store: HostedIngestionServices["persistence"],
   uploads: HostedUploadsBucket,
+  now: Date,
 ): Promise<Response> {
+  await store.deleteExpiredMedia(jobId, now.toISOString());
   const persisted = await store.getJob(jobId);
   if (!persisted) return errorResponse("job_not_found", "This analysis job does not exist.", 404);
   if (persisted.job.state !== "succeeded" || !persisted.job.result_object_key) {
@@ -567,18 +572,19 @@ export async function handleHostedIngestionRequest(
   const videoMatch = url.pathname.match(/^\/api\/analysis\/jobs\/([A-Za-z0-9_-]{6,128})\/videos\/(failed|reference)$/);
   if (videoMatch) {
     if (request.method !== "GET" && request.method !== "HEAD") return errorResponse("method_not_allowed", "Use GET to play this clip.", 405);
-    return handleVideo(request, videoMatch[1], videoMatch[2] as AttemptKind, store, bindings.UPLOADS);
+    return handleVideo(request, videoMatch[1], videoMatch[2] as AttemptKind, store, bindings.UPLOADS, now);
   }
 
   const resultMatch = url.pathname.match(/^\/api\/analysis\/jobs\/([A-Za-z0-9_-]{6,128})\/result$/);
   if (resultMatch) {
     if (request.method !== "GET") return errorResponse("method_not_allowed", "Use GET to load a result.", 405);
-    return handleResult(resultMatch[1], store, bindings.UPLOADS);
+    return handleResult(resultMatch[1], store, bindings.UPLOADS, now);
   }
 
   const statusMatch = url.pathname.match(/^\/api\/analysis\/jobs\/([A-Za-z0-9_-]{6,128})$/);
   if (statusMatch) {
     if (request.method !== "GET") return errorResponse("method_not_allowed", "Use GET to check job status.", 405);
+    await store.deleteExpiredMedia(statusMatch[1], now.toISOString());
     const persisted = await store.getJob(statusMatch[1]);
     return persisted
       ? jsonResponse(jobResponse(persisted, url.origin))

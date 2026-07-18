@@ -83,6 +83,15 @@ function pose(elbowX) {
   };
 }
 
+function contactPose(nextRightWristX) {
+  const evidence = pose(0.34);
+  evidence.frames.forEach((frame, index) => {
+    const x = index < 3 ? 0.72 : index === 3 ? 0.64 : index === 4 ? 0.58 : nextRightWristX;
+    frame.points[6] = [x, index < 5 ? 0.55 : 0.32, 0.92];
+  });
+  return evidence;
+}
+
 test("builds an honest grounded review from real phone motion signals", () => {
   const output = createMotionGroundedReview("job_motion_001", {
     failed: attempt("failed", motion(12_000, 2_000, 9_000, 0.08)),
@@ -124,7 +133,7 @@ test("grounds pose, candidate hold zones, and 2D biomechanics without confirming
   const output = createMotionGroundedReview("job_pose_001", { failed, reference }, "https://sendsei.example", "2026-07-17T12:05:00.000Z");
 
   assert.equal(validateGroundedReviewOutput(output).valid, true);
-  assert.equal(output.evidence.pipeline_version, "phone-pose-motion-v1");
+  assert.equal(output.evidence.pipeline_version, "phone-shared-holds-v1");
   assert(output.evidence.route.holds.length > 0);
   assert(output.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length > 0);
   assert(output.evidence.attempts.failed.phases.flatMap((phase) => phase.metrics).some((item) => item.unit === "degrees"));
@@ -132,4 +141,20 @@ test("grounds pose, candidate hold zones, and 2D biomechanics without confirming
   assert(contacts.length > 0);
   assert(contacts.every((contact) => contact.status !== "confirmed"));
   assert.match(output.review.first_divergence.inference, /2D pose cannot establish hold contact/i);
+});
+
+test("uses a shared candidate hold prefix to surface the first contact-sequence difference", () => {
+  const failed = attempt("failed", motion(12_000, 2_000, 9_000, 0.08));
+  const reference = attempt("reference", motion(12_000, 2_000, 9_000, 0.06));
+  failed.client_pose = contactPose(0.82);
+  reference.client_pose = contactPose(0.52);
+
+  const output = createMotionGroundedReview("job_contacts_001", { failed, reference }, "https://sendsei.example", "2026-07-17T12:05:00.000Z");
+
+  assert.equal(validateGroundedReviewOutput(output).valid, true);
+  assert.equal(output.evidence.divergence_candidates[0].id, "D-PHONE-CONTACT-1");
+  assert.match(output.evidence.divergence_candidates[0].reason, /matching candidate contact/);
+  assert.match(output.review.summary, /candidate hand\/foot sequence/i);
+  assert.match(output.review.first_divergence.inference, /cannot confirm a physical hold contact/i);
+  assert(output.evidence.route.holds.some((hold) => hold.label.startsWith("Shared")));
 });

@@ -6,6 +6,7 @@ import {
   jointAngleDegrees,
   reachAndSpan,
   stationaryEndpointContactZones,
+  torsoLeanDegrees,
 } from "../lib/analysis/pose-biomechanics.ts";
 
 const point = (x, y, visibility = 0.9) => [x, y, visibility];
@@ -50,6 +51,22 @@ test("computes hip/shoulder centers and normalized reach/span", () => {
   });
 });
 
+test("measures signed image-plane torso lean without claiming 3D balance", () => {
+  assert.equal(torsoLeanDegrees({
+    left_shoulder: { x: 0.5, y: 0.2 },
+    right_shoulder: { x: 0.7, y: 0.2 },
+    left_hip: { x: 0.3, y: 0.6 },
+    right_hip: { x: 0.5, y: 0.6 },
+  }), 26.565051);
+  assert.equal(torsoLeanDegrees({
+    left_shoulder: { x: 0.4, y: 0.2 },
+    right_shoulder: { x: 0.6, y: 0.2 },
+    left_hip: { x: 0.4, y: 0.6 },
+    right_hip: { x: 0.6, y: 0.6 },
+  }), 0);
+  assert.equal(torsoLeanDegrees({}), null);
+});
+
 test("labels stationary endpoint zones candidate or ambiguous, never confirmed", () => {
   const frames = [
     poseFrame(0, {
@@ -80,4 +97,3 @@ test("does not call a moving endpoint a contact-zone candidate", () => {
   ];
   assert.deepEqual(stationaryEndpointContactZones(frames), []);
 });
-

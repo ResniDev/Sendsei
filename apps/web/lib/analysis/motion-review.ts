@@ -8,7 +8,6 @@ import type {
 import type {
   CvEvidence,
   EvidenceQuality,
-  Hold,
   LandmarkFrame,
   Metric,
   Phase,
@@ -20,9 +19,17 @@ import {
   jointAngleDegrees,
   reachAndSpan,
   stationaryEndpointContactZones,
+  torsoLeanDegrees,
   type ContactZoneCandidate,
 } from "./pose-biomechanics.ts";
 import { poseLandmarkMap, type PoseEvidenceFrame } from "./pose-evidence.ts";
+import {
+  buildSharedHoldAnalysis,
+  firstCandidateContactDivergence,
+  LIMB_FOR_ENDPOINT,
+  type CandidateContactDivergence,
+  type SharedHoldAnalysis,
+} from "./shared-hold-analysis.ts";
 
 type CompletedAttempt = AnalysisAttemptInput & {
   client_motion: CompletedVideoEvidence;
@@ -118,6 +125,7 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
   };
   const hipXs: number[] = [];
   const wristRatios: number[] = [];
+  const torsoLeans: number[] = [];
   for (const frame of frames) {
     const points = poseLandmarkMap(frame);
     const leftElbow = jointAngleDegrees(points.left_shoulder, points.left_elbow, points.left_wrist);
@@ -132,6 +140,8 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
     if (hip) hipXs.push(hip.x);
     const ratio = reachAndSpan(points).wristSpanToTorso;
     if (ratio !== null) wristRatios.push(ratio);
+    const torsoLean = torsoLeanDegrees(points);
+    if (torsoLean !== null) torsoLeans.push(Math.abs(torsoLean));
   }
   const specs: MetricSpec[] = [];
   const angleLabels: Record<keyof typeof angles, string> = {
@@ -163,51 +173,36 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
     unit: "ratio",
     description: "Visible wrist span divided by shoulder-to-hip distance in the 2D image.",
   });
+  if (torsoLeans.length >= 2) specs.push({
+    suffix: "TORSO-LEAN",
+    label: "Mean torso lean",
+    value: average(torsoLeans),
+    unit: "degrees",
+    description: "Mean absolute image-plane torso tilt from vertical; perspective can change this 2D measurement.",
+  });
   return specs;
 }
 
-const limbForEndpoint: Record<ContactZoneCandidate["endpoint"], "left_hand" | "right_hand" | "left_foot" | "right_foot"> = {
-  left_wrist: "left_hand",
-  right_wrist: "right_hand",
-  left_heel: "left_foot",
-  right_heel: "right_foot",
-  left_foot_index: "left_foot",
-  right_foot_index: "right_foot",
-};
-
-function holdId(kind: AttemptKind, zone: ContactZoneCandidate) {
-  return `H-${kind === "failed" ? "F" : "R"}-${zone.zoneId}`;
-}
-
-function holdsFor(kind: AttemptKind, zones: ContactZoneCandidate[]): Hold[] {
-  return zones.map((zone) => {
-    const radius = clamp(Math.max(zone.radius * 1.75, 0.014), 0.014, 0.045);
-    const x = zone.center.x;
-    const y = zone.center.y;
-    return {
-      id: holdId(kind, zone),
-      label: `${kind === "failed" ? "Attempt" : "Reference"} ${limbForEndpoint[zone.endpoint].replace("_", " ")} ${zone.label} zone`,
-      polygon: [
-        [clamp(x - radius, 0, 1), clamp(y - radius, 0, 1)],
-        [clamp(x + radius, 0, 1), clamp(y - radius, 0, 1)],
-        [clamp(x + radius, 0, 1), clamp(y + radius, 0, 1)],
-        [clamp(x - radius, 0, 1), clamp(y + radius, 0, 1)],
-      ],
-      role: zone.endpoint.includes("wrist") ? "hand" : "foot",
-    } satisfies Hold;
-  });
-}
-
-function contactsFor(kind: AttemptKind, zones: ContactZoneCandidate[], startMs: number, endMs: number): Phase["contacts"] {
+function contactsFor(
+  zones: ContactZoneCandidate[],
+  assignments: SharedHoldAnalysis["assignments"][AttemptKind],
+  startMs: number,
+  endMs: number,
+): Phase["contacts"] {
   return zones.filter((zone) => zone.endMs >= startMs && zone.startMs <= endMs).map((zone) => ({
-    limb: limbForEndpoint[zone.endpoint],
-    hold_id: holdId(kind, zone),
+    limb: LIMB_FOR_ENDPOINT[zone.endpoint],
+    hold_id: assignments.get(zone.zoneId)!,
     confidence: rounded(clamp(zone.meanVisibility * (zone.label === "candidate" ? 0.9 : 0.68), 0.35, 0.89)),
     status: zone.label,
   }));
 }
 
-function attemptPhases(kind: AttemptKind, attempt: CompletedAttempt, zones: ContactZoneCandidate[]): Phase[] {
+function attemptPhases(
+  kind: AttemptKind,
+  attempt: CompletedAttempt,
+  zones: ContactZoneCandidate[],
+  assignments: SharedHoldAnalysis["assignments"][AttemptKind],
+): Phase[] {
   const facts = attemptFacts(attempt);
   const quality = evidenceQuality(attempt);
   const prefix = kind === "failed" ? "F" : "R";
@@ -241,7 +236,7 @@ function attemptPhases(kind: AttemptKind, attempt: CompletedAttempt, zones: Cont
       label: range.label,
       start_ms: range.start,
       end_ms: range.end,
-      contacts: contactsFor(kind, zones, range.start, range.end),
+      contacts: contactsFor(zones, assignments, range.start, range.end),
       landmarks: frames.map(landmarkFrame),
       metrics: [...baseMetrics, ...poseMetrics],
       evidence_quality: quality,
@@ -262,6 +257,25 @@ function cueFor(failed: ReturnType<typeof attemptFacts>, reference: ReturnType<t
   return {
     cue: "Match the reference body shape and rhythm through the highlighted window.",
     drill: "Replay both highlighted frames, choose one visible joint difference, then record three controlled repetitions from the same phone angle.",
+  };
+}
+
+function eventDescription(event: CandidateContactDivergence["failed"]): string {
+  return event
+    ? `${event.limb.replace("_", " ")} near ${event.holdId}`
+    : "no following stationary endpoint zone";
+}
+
+function candidateContactObservation(divergence: CandidateContactDivergence): string {
+  return `After ${divergence.sharedPrefixLength} matching candidate contact${divergence.sharedPrefixLength === 1 ? "" : "s"}, the failed clip shows ${eventDescription(divergence.failed)} while the reference shows ${eventDescription(divergence.reference)}.`;
+}
+
+function contactCue(divergence: CandidateContactDivergence) {
+  const limb = divergence.reference?.limb ?? divergence.failed?.limb;
+  const readableLimb = limb?.replace("_", " ") ?? "highlighted limb";
+  return {
+    cue: `Rehearse the highlighted ${readableLimb} transition against the reference before linking the move.`,
+    drill: "Pause both clips at the highlighted frames, verify the real wall contacts, then repeat that single transition three times from the same camera angle.",
   };
 }
 
@@ -311,8 +325,10 @@ export function createMotionGroundedReview(
   const referencePose = completedPose(attempts.reference);
   const failedZones = failedPose ? stationaryEndpointContactZones(failedPose.frames) : [];
   const referenceZones = referencePose ? stationaryEndpointContactZones(referencePose.frames) : [];
-  const failedPhases = attemptPhases("failed", attempts.failed, failedZones);
-  const referencePhases = attemptPhases("reference", attempts.reference, referenceZones);
+  const sharedHolds = buildSharedHoldAnalysis({ failed: failedZones, reference: referenceZones });
+  const contactDivergence = firstCandidateContactDivergence(sharedHolds);
+  const failedPhases = attemptPhases("failed", attempts.failed, failedZones, sharedHolds.assignments.failed);
+  const referencePhases = attemptPhases("reference", attempts.reference, referenceZones, sharedHolds.assignments.reference);
   const quality: EvidenceQuality = evidenceQuality(attempts.failed) === "medium"
     && evidenceQuality(attempts.reference) === "medium" ? "medium" : "low";
   const poseComparison = strongestPoseComparison(failedPhases, referencePhases);
@@ -321,12 +337,14 @@ export function createMotionGroundedReview(
   const comparison = movementDifference === 0
     ? "the same length as the reference window"
     : `${differenceMs} ms ${movementDifference > 0 ? "longer than" : "shorter than"} the reference window`;
-  const cue = cueFor(failed, reference);
+  const cue = contactDivergence ? contactCue(contactDivergence) : cueFor(failed, reference);
   const mediaUrl = (kind: AttemptKind) => `${origin}/api/analysis/jobs/${encodeURIComponent(jobId)}/videos/${kind}`;
-  const failedFrame = nearestPoseFrame(attempts.failed, failed.peakMotionMs, failed.mainStart, failed.mainEnd);
-  const referenceFrame = nearestPoseFrame(attempts.reference, reference.peakMotionMs, reference.mainStart, reference.mainEnd);
-  const failedFrameTime = failedFrame?.time_ms ?? failed.peakMotionMs;
-  const referenceFrameTime = referenceFrame?.time_ms ?? reference.peakMotionMs;
+  const failedTargetMs = contactDivergence?.failed?.startMs ?? failed.peakMotionMs;
+  const referenceTargetMs = contactDivergence?.reference?.startMs ?? reference.peakMotionMs;
+  const failedFrame = nearestPoseFrame(attempts.failed, failedTargetMs, failed.mainStart, failed.mainEnd);
+  const referenceFrame = nearestPoseFrame(attempts.reference, referenceTargetMs, reference.mainStart, reference.mainEnd);
+  const failedFrameTime = failedFrame?.time_ms ?? failedTargetMs;
+  const referenceFrameTime = referenceFrame?.time_ms ?? referenceTargetMs;
   const failedVisible = failedFrame ? Object.keys(poseLandmarkMap(failedFrame)) : [];
   const referenceVisible = referenceFrame ? Object.keys(poseLandmarkMap(referenceFrame)) : [];
   const hasPose = Boolean(failedPose && referencePose);
@@ -339,22 +357,22 @@ export function createMotionGroundedReview(
   ];
   const evidence: CvEvidence = {
     contract_version: "0.1.0",
-    pipeline_version: hasPose ? "phone-pose-motion-v1" : "phone-motion-v1",
+    pipeline_version: hasPose ? "phone-shared-holds-v1" : "phone-motion-v1",
     route: {
       id: `phone-comparison-${jobId}`,
-      name: "Phone pose comparison",
-      holds: [...holdsFor("failed", failedZones), ...holdsFor("reference", referenceZones)],
+      name: "Shared phone candidate hold map",
+      holds: sharedHolds.holds,
     },
     attempts: {
       failed: { video_url: mediaUrl("failed"), duration_ms: failed.durationMs, phases: failedPhases },
       reference: { video_url: mediaUrl("reference"), duration_ms: reference.durationMs, phases: referencePhases },
     },
     divergence_candidates: [{
-      id: hasPose ? "D-PHONE-POSE-1" : "D-PHONE-MOTION-1",
+      id: contactDivergence ? "D-PHONE-CONTACT-1" : hasPose ? "D-PHONE-POSE-1" : "D-PHONE-MOTION-1",
       phase_id: "P2",
       failed_metric_ids: poseComparison ? [poseComparison.failedMetric.id] : ["F-ACTIVE", "F-ENERGY"],
       reference_metric_ids: poseComparison ? [poseComparison.referenceMetric.id] : ["R-ACTIVE", "R-ENERGY"],
-      reason: poseComparison?.reason ?? `The visible movement window is ${comparison}.`,
+      reason: contactDivergence?.reason ?? poseComparison?.reason ?? `The visible movement window is ${comparison}.`,
       evidence_quality: quality,
     }],
     evidence_frames: [
@@ -366,11 +384,15 @@ export function createMotionGroundedReview(
   const metricIds = poseComparison
     ? [poseComparison.failedMetric.id, poseComparison.referenceMetric.id]
     : ["F-ACTIVE", "F-ENERGY", "R-ACTIVE", "R-ENERGY"];
-  const observation = poseComparison?.observation
+  const observation = contactDivergence
+    ? candidateContactObservation(contactDivergence)
+    : poseComparison?.observation
     ?? `Measured visible movement windows were ${failed.activeWindowMs} ms (failed) and ${reference.activeWindowMs} ms (reference); mean pixel-motion energy was ${failed.meanMotion} and ${reference.meanMotion}.`;
   const review: Review = {
     contract_version: "0.1.0",
-    summary: poseComparison
+    summary: contactDivergence
+      ? "The candidate hand/foot sequence first differs at the highlighted transition."
+      : poseComparison
       ? `${poseComparison.failedMetric.label} is the clearest measured 2D pose difference in the main movement window.`
       : `The failed attempt's main visible movement window was ${comparison}.`,
     first_divergence: {
@@ -378,7 +400,9 @@ export function createMotionGroundedReview(
       failed_frame_id: "F-POSE-KEY",
       reference_frame_id: "R-POSE-KEY",
       observation,
-      inference: hasPose
+      inference: contactDivergence
+        ? "This is a difference between stationary 2D endpoint zones. It may represent a different contact or placement, but the phone analysis cannot confirm a physical hold contact or why the outcome changed."
+        : hasPose
         ? "The body shapes differ in the image. This can guide a controlled comparison, but 2D pose cannot establish hold contact, force, depth, pain, or the cause of the outcome."
         : "The pacing differs on camera. Pixel motion alone cannot establish a technical or biomechanical cause.",
       evidence_quality: quality,
@@ -387,7 +411,7 @@ export function createMotionGroundedReview(
     },
     timeline_marks: [
       { id: "T-SETUP", phase_id: "P1", at_ms: failed.mainStart, label: "Visible movement begins", category: "calculated", note: "First sustained frame-change window on the failed clip.", metric_ids: ["F-SETUP"] },
-      { id: "T-POSE", phase_id: "P2", at_ms: failedFrameTime, label: hasPose ? "Compared pose sample" : "Highest sampled motion", category: "calculated", note: hasPose ? "Nearest usable pose sample to the failed clip's peak-motion moment." : "Largest exposure-compensated pixel change in the failed clip.", metric_ids: metricIds },
+      { id: "T-POSE", phase_id: "P2", at_ms: failedFrameTime, label: contactDivergence ? "Candidate contact divergence" : hasPose ? "Compared pose sample" : "Highest sampled motion", category: "calculated", note: contactDivergence ? "First differing stationary endpoint-zone event after a matching candidate-contact prefix." : hasPose ? "Nearest usable pose sample to the failed clip's peak-motion moment." : "Largest exposure-compensated pixel change in the failed clip.", metric_ids: metricIds },
       { id: "T-SETTLE", phase_id: "P3", at_ms: failed.mainEnd, label: "Movement window ends", category: "calculated", note: "Last sustained frame-change window on the failed clip.", metric_ids: ["F-ACTIVE", "R-ACTIVE"] },
     ],
     one_cue: cue.cue,

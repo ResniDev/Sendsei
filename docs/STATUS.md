@@ -1,49 +1,81 @@
 # Sendsei build status
 
-Updated: 2026-07-17
+Updated: 2026-07-17 — shared candidate-hold analysis iteration
 
-## In progress — your ownership
+## Real capability now
 
-- [x] Initialize the root repository on `main`.
-- [x] Create the web product structure.
-- [x] Freeze the manual `cv_evidence.json` and `review.json` fixture at `0.1.0`.
-- [x] Add contract-level reference validation.
-- [x] Create the Home, Upload, Confirm, and Review product surfaces.
-- [x] Load the manual fixture in the Review UI.
-- [x] Build a phone-first capture flow with rear-camera and library selection.
-- [x] Validate type, size, duration, resolution, and duplicate clips on-device.
-- [x] Define the direct-upload and durable analysis-job contract.
-- [x] Add the provider-neutral web-to-worker facade and status recovery UI.
-- [x] Add the GPT-5.6 Structured Output review service with ID validation.
-- [x] Load validated real job results in the Review UI.
-- [x] Add live phone camera-quality checks and local sampled-frame validation.
-- [x] Add bounded upload retries and background/reconnect recovery.
-- [x] Add D1 job metadata, R2 asset verification, retention, and upload-signing boundaries.
-- [x] Add real synchronized video playback with phase-aware alignment and evidence-only overlays.
-- [x] Add authoritative CV media probing, deterministic sampling, and MediaPipe VIDEO-mode pose groundwork.
-- [ ] Configure `ANALYSIS_PIPELINE_URL` and connect Gabo's worker implementation.
-- [ ] Configure scoped R2 S3 signing credentials and wire the signing boundary into the pipeline API.
-- [ ] Supply the official Pose Landmarker model and run the first consented clip pair through the CV service.
-- [ ] Configure the server-side OpenAI API key and run the first real evidence review.
-- [ ] Replace synthetic stages with the two consented demo clips.
-- [ ] Confirm the single product sentence, demo correction, and success definition with Gabo.
-- [ ] Open the submission draft and add final hackathon metadata.
+- [x] Run capture, analysis, upload, status, and real-video review from a phone browser.
+- [x] Validate clip type, size, duration, dimensions, duplicates, lighting, detail, and visible pixel motion before upload.
+- [x] Run bundled MediaPipe Pose Landmarker Lite on-device with explicit abstention when decoding, visibility, or runtime support is insufficient.
+- [x] Persist compact pose evidence separately from job metadata with request hashes and idempotency-conflict protection.
+- [x] Upload both source videos to hosted R2 storage, verify expected bytes, and persist durable job state in D1.
+- [x] Retry temporary transfer failures and reconcile job status after phone backgrounding or reconnecting.
+- [x] Render uploaded videos with synchronized playback, evidence-only skeleton overlays, phases, limitations, one cue, and one drill.
+- [x] Calculate coarse image-plane elbow/knee angles, hip travel, wrist-span ratio, and torso lean.
+- [x] Detect stationary visible wrist/foot endpoint zones as `candidate` or `ambiguous`; never label them confirmed contacts.
+- [x] Cluster nearby endpoint zones from both attempts into stable shared candidate-hold IDs.
+- [x] Compare candidate contact sequences only after at least one matching shared contact and surface the first differing candidate event.
+- [x] Fall back to pose-shape or pixel-motion timing when shared contact evidence is not defensible.
+- [x] Deny expired video playback and opportunistically clean expired videos and private pose evidence when a job is accessed.
+- [x] Keep review references constrained to known phase, frame, hold, and metric IDs.
 
-## Waiting on shared decisions
+## Important truth about the current analyzer
 
-- Final failed/reference video pair and explicit permission.
-- Agreed definition of the demo's first divergence.
-- Joint approval of contract version `0.1.0`.
-- Final safety and limitation wording.
+The current analyzer is a functional phone-first prototype. Sparse video frames are decoded and analyzed in the browser before upload. The hosted path stores and verifies the source videos, then produces a deterministic review from the compact phone motion/pose evidence.
 
-## Pipeline and deployment work now authorized
+It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. Candidate hold zones are spatial endpoint clusters, not recognized wall holds or confirmed physical contacts. The current three phases remain broad setup, movement, and settle windows.
 
-- `services/cv` groundwork is active and tested.
-- `infra` remains deployment-specific.
-- FFmpeg normalization and the full MediaPipe model run remain pending.
-- Landmark, contact, phase, and evidence-frame generation
-- R2, Modal, and Postgres
+## Required next work — ordered
 
-## Integration contract
+### Critical climbing intelligence
 
-Gabo can replace the sample evidence document with pipeline output as long as it conforms to `packages/contracts/schemas/cv-evidence.schema.json`. The frontend rejects reviews that cite unknown frame, phase, hold, or metric IDs.
+- [ ] Extract a real wall frame and connect the `/confirm` editor to each uploaded job.
+- [ ] Let the user confirm, move, add, or remove actual hold polygons.
+- [ ] Match candidate hand/foot zones against the confirmed shared route map.
+- [ ] Let the user correct ambiguous limb-to-hold contacts.
+- [ ] Segment phases from stable contact-state changes rather than three generic motion windows.
+- [ ] Align equivalent phases by shared hold IDs and compare timing/pose inside those phases.
+- [ ] Select the earliest defensible contact or body-shape divergence, with abstention under occlusion.
+
+### Authoritative media and pose pipeline
+
+- [ ] Decode, rotate, normalize, and sample uploaded video on the server.
+- [ ] Run denser VIDEO-mode pose tracking and conservative temporal smoothing over uploaded clips.
+- [ ] Revalidate or replace phone evidence with reproducible server evidence and stable timestamps.
+- [ ] Generate selected evidence frames around contact transitions.
+- [ ] Test real iPhone HEVC/MOV and Android MP4 recordings on physical devices.
+- [ ] Move heavy browser inference off the main UI thread where supported.
+
+### Storage, privacy, and reliability
+
+- [ ] Add a scheduled retention sweeper; access-time cleanup is active but is not a complete scheduler.
+- [ ] Add a visible “Delete my attempts” action and authenticated deletion endpoint.
+- [ ] Add job/session authorization beyond possession of an unguessable job ID.
+- [ ] Move large uploads to short-lived direct-to-storage signed URLs or document the hosted streaming boundary.
+- [ ] Add true chunked/resumable upload for large or interrupted phone transfers.
+
+### Grounded review and demo
+
+- [ ] Wire the structured OpenAI review service into completed hosted jobs with deterministic fallback.
+- [ ] Configure hosted OpenAI credentials and run hallucination/abstention evals.
+- [ ] Select the consented failed/reference hero pair and manually verify its first divergence.
+- [ ] Replace sample holds and synthetic review content with the consented demo route.
+- [ ] Make the final judge-facing deployment accessible and complete hackathon metadata.
+
+## Current acceptance position
+
+- Phone-only capture and completed review: **working prototype**
+- Durable ingestion and playback: **working prototype**
+- 2D pose and coarse biomechanics: **working, advisory**
+- Shared candidate hold/contact sequence: **groundwork working, unconfirmed**
+- Real route understanding and corrected contacts: **not implemented**
+- Contact-driven phase alignment and true BetaDiff: **not implemented**
+- Authoritative server video analysis: **not implemented**
+- Production privacy/authentication: **partial**
+
+## Shared decisions still required
+
+- Final failed/reference demo videos and explicit permission.
+- Manually agreed first divergence for the demo pair.
+- Contact confidence thresholds and correction UX.
+- Final retention, safety, and limitation wording.

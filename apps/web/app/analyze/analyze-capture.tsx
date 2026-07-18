@@ -467,7 +467,7 @@ export function AnalyzeCapture() {
       <div className={styles.shell}>
         <nav className={styles.progress} aria-label="Analysis steps">
           <span data-current="true"><b>1</b> Capture</span>
-          <span><b>2</b> Check route</span>
+          <span><b>2</b> Map candidates</span>
           <span><b>3</b> Get cue</span>
         </nav>
 
@@ -514,7 +514,7 @@ export function AnalyzeCapture() {
       <div className={styles.bottomBar}>
         <div>
           <strong>{starting ? "Keep this page open" : ready ? "Both clips are ready" : "Add two valid clips"}</strong>
-          <span>{analysisStage === "uploading" ? `${uploadPercent}% securely uploaded` : starting ? "Large phone videos can take a moment" : online ? "The route check opens after upload" : "Reconnect before starting analysis"}</span>
+          <span>{analysisStage === "uploading" ? `${uploadPercent}% securely uploaded` : starting ? "Large phone videos can take a moment" : online ? "Candidate holds are compared after upload" : "Reconnect before starting analysis"}</span>
         </div>
         <button type="button" onClick={startAnalysis} disabled={!ready || !online || starting}>
           {actionLabel}
