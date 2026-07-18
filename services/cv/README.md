@@ -34,6 +34,37 @@ Open the `.sheet.png` contact sheet: green = hands, cyan = feet, red dots =
 low-visibility landmarks. **Phase 0 gate:** hands and feet track credibly on
 both hero clips.
 
+## Pipeline (Phase 1)
+
+Deterministic single-attempt analysis: landmarks + hold polygons -> contacts ->
+phases -> metrics -> contract-valid `cv_evidence.json` + annotated frames.
+
+```powershell
+.venv\Scripts\python.exe -m pipeline.run --landmarks spike\sucessTrim_norm.landmarks.json `
+    --holds data\holds.demo.json --video spike\sucessTrim_norm.mp4 --out out
+```
+
+The demo hold map (`data/holds.demo.json`) was authored from dwell-cluster
+analysis (`data/wall_dwell.png` shows the clusters over the wall frame) and is
+**pending human confirmation**.
+
+## Worker (ANALYSIS_PIPELINE_URL)
+
+Local implementation of the `analysis-job.schema.json` contract that
+`apps/web` forwards to. FFmpeg must be on PATH.
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn worker.app:app --port 8787
+```
+
+Point the web app at it with `ANALYSIS_PIPELINE_URL=http://127.0.0.1:8787`.
+Endpoints: `POST /v1/analysis/jobs`, `PUT /v1/analysis/uploads/{asset}`,
+`POST /v1/analysis/jobs/{id}/uploads-complete`, `GET /v1/analysis/jobs/{id}`,
+`GET .../result`, plus frame/video serving for the review UI. Optional env:
+`ANALYSIS_PIPELINE_TOKEN` (bearer auth), `REVIEW_URL` (web /api/reviews for the
+GPT-grounded review; a labeled deterministic stub is used when unset),
+`HOLDS_PATH`, `WORKER_PUBLIC_URL`.
+
 ## Contract
 
 `contracts.py` is a pydantic **mirror** of the shared `cv_evidence.json` schema
