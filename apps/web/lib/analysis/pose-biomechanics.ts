@@ -20,6 +20,16 @@ export type ReachAndSpan = {
   wristSpanToTorso: number | null;
 };
 
+export type ProjectedSupportAnalysis = {
+  centerOfMass: Point2D;
+  supportCenter: Point2D;
+  supportSpan: number;
+  horizontalOffset: number;
+  signedBalanceMargin: number;
+  gravityMomentArmProxy: number;
+  contactCount: number;
+};
+
 export const STATIONARY_ENDPOINTS = [
   "left_wrist",
   "right_wrist",
@@ -100,6 +110,68 @@ export function torsoLeanDegrees(
   const vertical = centers.hipCenter.y - centers.shoulderCenter.y;
   if (Math.hypot(horizontal, vertical) <= Number.EPSILON) return null;
   return round(Math.atan2(horizontal, vertical) * 180 / Math.PI);
+}
+
+/**
+ * Weighted 2D body-mass-center proxy. The weights approximate body segment
+ * proportions but the result is not a calibrated 3D center of mass.
+ */
+export function projectedCenterOfMass(
+  landmarks: Partial<Record<PoseLandmarkName, Point2D>>,
+): Point2D | null {
+  const centers = bodyCenters(landmarks);
+  const weighted: Array<{ point: Point2D | null | undefined; weight: number }> = [
+    { point: midpoint(centers.shoulderCenter ?? undefined, centers.hipCenter ?? undefined), weight: 0.5 },
+    { point: landmarks.nose, weight: 0.08 },
+    { point: midpoint(landmarks.left_shoulder, landmarks.left_elbow), weight: 0.03 },
+    { point: midpoint(landmarks.left_elbow, landmarks.left_wrist), weight: 0.02 },
+    { point: midpoint(landmarks.right_shoulder, landmarks.right_elbow), weight: 0.03 },
+    { point: midpoint(landmarks.right_elbow, landmarks.right_wrist), weight: 0.02 },
+    { point: midpoint(landmarks.left_hip, landmarks.left_knee), weight: 0.1 },
+    { point: midpoint(landmarks.left_knee, landmarks.left_ankle), weight: 0.06 },
+    { point: midpoint(landmarks.right_hip, landmarks.right_knee), weight: 0.1 },
+    { point: midpoint(landmarks.right_knee, landmarks.right_ankle), weight: 0.06 },
+  ].filter((item) => item.point);
+  const totalWeight = weighted.reduce((total, item) => total + item.weight, 0);
+  if (totalWeight < 0.5) return null;
+  return {
+    x: round(weighted.reduce((total, item) => total + item.point!.x * item.weight, 0) / totalWeight),
+    y: round(weighted.reduce((total, item) => total + item.point!.y * item.weight, 0) / totalWeight),
+  };
+}
+
+/**
+ * Image-plane support and moment-arm proxies from candidate contact centers.
+ * A negative balance margin means the projected mass center is horizontally
+ * outside the candidate-contact span. This is not a force or fall prediction.
+ */
+export function projectedSupportAnalysis(
+  landmarks: Partial<Record<PoseLandmarkName, Point2D>>,
+  candidateContacts: Point2D[],
+): ProjectedSupportAnalysis | null {
+  const centerOfMass = projectedCenterOfMass(landmarks);
+  if (!centerOfMass || candidateContacts.length < 2) return null;
+  const minX = Math.min(...candidateContacts.map((point) => point.x));
+  const maxX = Math.max(...candidateContacts.map((point) => point.x));
+  const minY = Math.min(...candidateContacts.map((point) => point.y));
+  const maxY = Math.max(...candidateContacts.map((point) => point.y));
+  const supportCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  const supportSpan = maxX - minX;
+  const horizontalOffset = centerOfMass.x - supportCenter.x;
+  const signedBalanceMargin = Math.min(centerOfMass.x - minX, maxX - centerOfMass.x);
+  const torso = bodyCenters(landmarks);
+  const torsoLength = torso.shoulderCenter && torso.hipCenter
+    ? distance2d(torso.shoulderCenter, torso.hipCenter)
+    : 1;
+  return {
+    centerOfMass,
+    supportCenter: { x: round(supportCenter.x), y: round(supportCenter.y) },
+    supportSpan: round(supportSpan),
+    horizontalOffset: round(horizontalOffset),
+    signedBalanceMargin: round(signedBalanceMargin),
+    gravityMomentArmProxy: round(Math.abs(horizontalOffset) / Math.max(torsoLength, 0.001)),
+    contactCount: candidateContacts.length,
+  };
 }
 
 export function reachAndSpan(

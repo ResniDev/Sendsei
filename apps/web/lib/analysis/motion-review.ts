@@ -17,6 +17,8 @@ import { validateGroundedReviewOutput } from "../../../../packages/contracts/src
 import {
   bodyCenters,
   jointAngleDegrees,
+  projectedCenterOfMass,
+  projectedSupportAnalysis,
   reachAndSpan,
   stationaryEndpointContactZones,
   torsoLeanDegrees,
@@ -116,7 +118,7 @@ function landmarkFrame(frame: PoseEvidenceFrame): LandmarkFrame {
 
 type MetricSpec = { suffix: string; label: string; value: number; unit: Metric["unit"]; description: string };
 
-function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
+function biomechanicsMetrics(frames: PoseEvidenceFrame[], zones: ContactZoneCandidate[] = []): MetricSpec[] {
   const angles = {
     "LEFT-ELBOW": [] as number[],
     "RIGHT-ELBOW": [] as number[],
@@ -126,6 +128,13 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
   const hipXs: number[] = [];
   const wristRatios: number[] = [];
   const torsoLeans: number[] = [];
+  const torsoLeanChanges: number[] = [];
+  const centerXs: number[] = [];
+  const centerYs: number[] = [];
+  const supportSpans: number[] = [];
+  const balanceMargins: number[] = [];
+  const gravityMomentArms: number[] = [];
+  let previousTorsoLean: number | null = null;
   for (const frame of frames) {
     const points = poseLandmarkMap(frame);
     const leftElbow = jointAngleDegrees(points.left_shoulder, points.left_elbow, points.left_wrist);
@@ -141,7 +150,25 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
     const ratio = reachAndSpan(points).wristSpanToTorso;
     if (ratio !== null) wristRatios.push(ratio);
     const torsoLean = torsoLeanDegrees(points);
-    if (torsoLean !== null) torsoLeans.push(Math.abs(torsoLean));
+    if (torsoLean !== null) {
+      torsoLeans.push(Math.abs(torsoLean));
+      if (previousTorsoLean !== null) torsoLeanChanges.push(Math.abs(torsoLean - previousTorsoLean));
+      previousTorsoLean = torsoLean;
+    }
+    const center = projectedCenterOfMass(points);
+    if (center) {
+      centerXs.push(center.x);
+      centerYs.push(center.y);
+    }
+    const activeContacts = zones
+      .filter((zone) => frame.time_ms >= zone.startMs && frame.time_ms <= zone.endMs)
+      .map((zone) => zone.center);
+    const support = projectedSupportAnalysis(points, activeContacts);
+    if (support) {
+      supportSpans.push(support.supportSpan);
+      balanceMargins.push(support.signedBalanceMargin);
+      gravityMomentArms.push(support.gravityMomentArmProxy);
+    }
   }
   const specs: MetricSpec[] = [];
   const angleLabels: Record<keyof typeof angles, string> = {
@@ -157,6 +184,13 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
       value: average(values),
       unit: "degrees",
       description: "Mean visible 2D joint angle across sampled pose frames; it is not a 3D load or force measurement.",
+    });
+    if (values.length >= 3) specs.push({
+      suffix: `${suffix}-RANGE`,
+      label: `${angleLabels[suffix].replace("Mean ", "")} range`,
+      value: Math.max(...values) - Math.min(...values),
+      unit: "degrees",
+      description: "Range between minimum and maximum visible 2D joint angle in this phase; perspective and occlusion affect it.",
     });
   }
   if (hipXs.length >= 2) specs.push({
@@ -179,6 +213,41 @@ function biomechanicsMetrics(frames: PoseEvidenceFrame[]): MetricSpec[] {
     value: average(torsoLeans),
     unit: "degrees",
     description: "Mean absolute image-plane torso tilt from vertical; perspective can change this 2D measurement.",
+  });
+  if (torsoLeanChanges.length >= 2) specs.push({
+    suffix: "TORSO-ANGLE-CHANGE",
+    label: "Mean torso-angle change",
+    value: average(torsoLeanChanges),
+    unit: "degrees",
+    description: "Mean absolute image-plane torso-angle change between sampled frames; it is sampling-dependent and not angular velocity.",
+  });
+  if (centerXs.length >= 2 && centerYs.length >= 2) specs.push({
+    suffix: "MASS-CENTER-TRAVEL",
+    label: "Projected mass-center travel",
+    value: Math.hypot(Math.max(...centerXs) - Math.min(...centerXs), Math.max(...centerYs) - Math.min(...centerYs)),
+    unit: "normalized",
+    description: "2D travel range of an anthropometrically weighted body-center proxy, normalized to the video frame; not calibrated center of mass.",
+  });
+  if (supportSpans.length >= 2) specs.push({
+    suffix: "SUPPORT-SPAN",
+    label: "Mean candidate support span",
+    value: average(supportSpans),
+    unit: "normalized",
+    description: "Mean horizontal span of simultaneous stationary endpoint candidates; contacts are not confirmed.",
+  });
+  if (balanceMargins.length >= 2) specs.push({
+    suffix: "BALANCE-MARGIN",
+    label: "Mean projected balance margin",
+    value: average(balanceMargins),
+    unit: "normalized",
+    description: "Signed horizontal margin from the projected body-mass center to the candidate support bounds; negative is outside the span, not proof of instability.",
+  });
+  if (gravityMomentArms.length >= 2) specs.push({
+    suffix: "MOMENT-ARM",
+    label: "Gravity moment-arm proxy",
+    value: average(gravityMomentArms),
+    unit: "ratio",
+    description: "Horizontal body-center offset from candidate support center divided by visible torso length; this is not torque or force.",
   });
   return specs;
 }
@@ -221,7 +290,7 @@ function attemptPhases(
             metric(`${prefix}-ENERGY`, "Mean pixel motion", facts.meanMotion, "normalized", "Exposure-compensated frame-change energy; this is not body speed."),
           ]
         : [metric(`${prefix}-STALL`, "Longest still window", facts.longestStallMs, "ms", "Longest sampled interval classified as low pixel motion.")];
-    const poseMetrics = biomechanicsMetrics(frames).map((spec) => metric(
+    const poseMetrics = biomechanicsMetrics(frames, zones).map((spec) => metric(
       `${prefix}-${range.id}-${spec.suffix}`,
       spec.label,
       spec.value,
@@ -326,6 +395,15 @@ export function createStandaloneMotionReview(
   const phases = attemptPhases("failed", attempt, zones, holdAnalysis.assignments.failed);
   const quality = evidenceQuality(attempt);
   const sequence = holdAnalysis.sequences.failed;
+  const balanceMoment = pose?.frames.map((frame) => {
+    const activeContacts = zones
+      .filter((zone) => frame.time_ms >= zone.startMs && frame.time_ms <= zone.endMs)
+      .map((zone) => zone.center);
+    const support = projectedSupportAnalysis(poseLandmarkMap(frame), activeContacts);
+    return support ? { frame, support } : null;
+  }).filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((left, right) => left.support.signedBalanceMargin - right.support.signedBalanceMargin)[0];
+  const hasProjectedBalanceSignal = Boolean(balanceMoment && balanceMoment.support.signedBalanceMargin < -0.015);
   const gaps = sequence.slice(1).map((event, index) => ({
     from: sequence[index],
     to: event,
@@ -333,7 +411,9 @@ export function createStandaloneMotionReview(
   })).sort((left, right) => right.gapMs - left.gapMs);
   const longestTransition = gaps[0];
   const hasMeaningfulPause = facts.longestStallMs >= 750;
-  const focusTime = hasMeaningfulPause && attempt.client_motion.keyMoments.longestStall
+  const focusTime = hasProjectedBalanceSignal
+    ? balanceMoment!.frame.time_ms
+    : hasMeaningfulPause && attempt.client_motion.keyMoments.longestStall
     ? Math.round((attempt.client_motion.keyMoments.longestStall.startMs + attempt.client_motion.keyMoments.longestStall.endMs) / 2)
     : longestTransition?.to.startMs ?? facts.peakMotionMs;
   const focusPhase = phases.find((phase) => focusTime >= phase.start_ms && focusTime <= phase.end_ms) ?? phases[1];
@@ -345,17 +425,26 @@ export function createStandaloneMotionReview(
   const transitionText = longestTransition
     ? `${longestTransition.from.limb.replace("_", " ")} near ${longestTransition.from.holdId} to ${longestTransition.to.limb.replace("_", " ")} near ${longestTransition.to.holdId}`
     : null;
-  const summary = hasMeaningfulPause
+  const summary = hasProjectedBalanceSignal
+    ? "The projected body-mass center moves outside the horizontal candidate-support span at the highlighted sample."
+    : hasMeaningfulPause
     ? `The clearest review moment is a ${facts.longestStallMs} ms still window.`
     : transitionText
       ? `The clearest review moment is the candidate transition from ${transitionText}.`
       : "The clearest review moment is the highest sampled motion window.";
-  const observation = hasMeaningfulPause
+  const observation = hasProjectedBalanceSignal
+    ? `The weighted 2D body-center proxy is ${Math.abs(balanceMoment!.support.signedBalanceMargin).toFixed(3)} frame widths outside the horizontal span of ${balanceMoment!.support.contactCount} simultaneous stationary endpoint candidates; the normalized gravity moment-arm proxy is ${balanceMoment!.support.gravityMomentArmProxy.toFixed(3)}.`
+    : hasMeaningfulPause
     ? `The phone measured a ${facts.longestStallMs} ms low-motion window during this attempt.`
     : transitionText
       ? `The sampled 2D endpoints show the longest candidate-contact transition from ${transitionText}${longestTransition!.gapMs ? `, separated by ${longestTransition!.gapMs} ms` : ""}.`
       : `The visible movement window lasted ${facts.activeWindowMs} ms with mean pixel-motion energy ${facts.meanMotion}.`;
-  const cue = hasMeaningfulPause
+  const cue = hasProjectedBalanceSignal
+    ? {
+        cue: "Test moving your hips back inside the highlighted candidate-support span before committing to the next reach.",
+        drill: "Verify the real contacts at the highlighted frame, pause there, then record three controlled repetitions that move the hips across the support center before the next hand releases.",
+      }
+    : hasMeaningfulPause
     ? {
         cue: "Decide the next move before entering the highlighted pause.",
         drill: "Replay the highlighted window, name the next hand or foot before it begins, then record three attempts with that decision made in advance.",
@@ -393,7 +482,7 @@ export function createStandaloneMotionReview(
       },
     },
     divergence_candidates: [{
-      id: hasMeaningfulPause ? "A-PHONE-PAUSE-1" : longestTransition ? "A-PHONE-TRANSITION-1" : "A-PHONE-MOTION-1",
+      id: hasProjectedBalanceSignal ? "A-PHONE-BALANCE-1" : hasMeaningfulPause ? "A-PHONE-PAUSE-1" : longestTransition ? "A-PHONE-TRANSITION-1" : "A-PHONE-MOTION-1",
       phase_id: focusPhase.phase_id,
       failed_metric_ids: metricIds,
       reason: summary,
@@ -412,7 +501,7 @@ export function createStandaloneMotionReview(
   };
   const timelineMarks: Review["timeline_marks"] = [
     { id: "T-START", phase_id: "P1", at_ms: facts.mainStart, label: "Movement begins", category: "calculated", note: "First sustained visible movement window.", metric_ids: ["F-SETUP"] },
-    { id: "T-FOCUS", phase_id: focusPhase.phase_id, at_ms: frameTime, label: hasMeaningfulPause ? "Longest pause" : longestTransition ? "Transition to review" : "Peak visible motion", category: "calculated", note: observation, metric_ids: metricIds },
+    { id: "T-FOCUS", phase_id: focusPhase.phase_id, at_ms: frameTime, label: hasProjectedBalanceSignal ? "Projected support excursion" : hasMeaningfulPause ? "Longest pause" : longestTransition ? "Transition to review" : "Peak visible motion", category: "calculated", note: observation, metric_ids: metricIds },
     { id: "T-END", phase_id: "P3", at_ms: facts.mainEnd, label: "Movement ends", category: "calculated", note: "Last sustained visible movement window.", metric_ids: ["F-STALL"] },
   ];
   const review: Review = {

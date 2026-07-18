@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   bodyCenters,
   jointAngleDegrees,
+  projectedCenterOfMass,
+  projectedSupportAnalysis,
   reachAndSpan,
   stationaryEndpointContactZones,
   torsoLeanDegrees,
@@ -65,6 +67,38 @@ test("measures signed image-plane torso lean without claiming 3D balance", () =>
     right_hip: { x: 0.6, y: 0.6 },
   }), 0);
   assert.equal(torsoLeanDegrees({}), null);
+});
+
+test("estimates a weighted projected mass center from visible body segments", () => {
+  const landmarks = {
+    nose: { x: 0.5, y: 0.1 },
+    left_shoulder: { x: 0.4, y: 0.3 }, right_shoulder: { x: 0.6, y: 0.3 },
+    left_elbow: { x: 0.35, y: 0.45 }, right_elbow: { x: 0.65, y: 0.45 },
+    left_wrist: { x: 0.3, y: 0.6 }, right_wrist: { x: 0.7, y: 0.6 },
+    left_hip: { x: 0.45, y: 0.6 }, right_hip: { x: 0.55, y: 0.6 },
+    left_knee: { x: 0.42, y: 0.78 }, right_knee: { x: 0.58, y: 0.78 },
+    left_ankle: { x: 0.4, y: 0.95 }, right_ankle: { x: 0.6, y: 0.95 },
+  };
+  const center = projectedCenterOfMass(landmarks);
+  assert(center);
+  assert.equal(center.x, 0.5);
+  assert(center.y > 0.45 && center.y < 0.65);
+});
+
+test("measures signed support margin and normalized gravity moment arm without claiming torque", () => {
+  const landmarks = {
+    nose: { x: 0.7, y: 0.1 },
+    left_shoulder: { x: 0.62, y: 0.3 }, right_shoulder: { x: 0.78, y: 0.3 },
+    left_hip: { x: 0.64, y: 0.6 }, right_hip: { x: 0.76, y: 0.6 },
+    left_knee: { x: 0.62, y: 0.75 }, right_knee: { x: 0.74, y: 0.75 },
+    left_ankle: { x: 0.6, y: 0.9 }, right_ankle: { x: 0.72, y: 0.9 },
+  };
+  const analysis = projectedSupportAnalysis(landmarks, [{ x: 0.2, y: 0.8 }, { x: 0.6, y: 0.8 }]);
+  assert(analysis);
+  assert.equal(analysis.supportSpan, 0.4);
+  assert(analysis.signedBalanceMargin < 0);
+  assert(analysis.gravityMomentArmProxy > 0);
+  assert.equal(projectedSupportAnalysis(landmarks, [{ x: 0.2, y: 0.8 }]), null);
 });
 
 test("labels stationary endpoint zones candidate or ambiguous, never confirmed", () => {

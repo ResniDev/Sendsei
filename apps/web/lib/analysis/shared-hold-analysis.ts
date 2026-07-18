@@ -4,6 +4,7 @@ import {
   type ContactZoneCandidate,
   type Point2D,
 } from "./pose-biomechanics.ts";
+import { classifyVisibleHoldShape } from "./hold-appearance.ts";
 
 export const LIMB_FOR_ENDPOINT: Record<ContactZoneCandidate["endpoint"], Limb> = {
   left_wrist: "left_hand",
@@ -179,16 +180,18 @@ export function buildSharedHoldAnalysis(
     ) * 1.35, 0.016, 0.06);
     const center = { x: round(cluster.center.x), y: round(cluster.center.y) };
     const provenance = attempts.size === 2 ? "Shared" : cluster.observations[0].attempt === "failed" ? "Attempt-only" : "Reference-only";
+    const polygon: [number, number][] = [
+      [clamp(center.x - radius, 0, 1), clamp(center.y - radius, 0, 1)],
+      [clamp(center.x + radius, 0, 1), clamp(center.y - radius, 0, 1)],
+      [clamp(center.x + radius, 0, 1), clamp(center.y + radius, 0, 1)],
+      [clamp(center.x - radius, 0, 1), clamp(center.y + radius, 0, 1)],
+    ];
     return {
       id,
       label: `${provenance} ${cluster.family} candidate zone`,
-      polygon: [
-        [clamp(center.x - radius, 0, 1), clamp(center.y - radius, 0, 1)],
-        [clamp(center.x + radius, 0, 1), clamp(center.y - radius, 0, 1)],
-        [clamp(center.x + radius, 0, 1), clamp(center.y + radius, 0, 1)],
-        [clamp(center.x - radius, 0, 1), clamp(center.y + radius, 0, 1)],
-      ],
+      polygon,
       role: cluster.family,
+      appearance: classifyVisibleHoldShape(polygon, "endpoint_zone_only"),
     } satisfies Hold;
   });
 

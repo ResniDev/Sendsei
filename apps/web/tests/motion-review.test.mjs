@@ -151,6 +151,10 @@ test("grounds pose, candidate hold zones, and 2D biomechanics without confirming
   assert(output.evidence.route.holds.length > 0);
   assert(output.evidence.attempts.failed.phases.flatMap((phase) => phase.landmarks).length > 0);
   assert(output.evidence.attempts.failed.phases.flatMap((phase) => phase.metrics).some((item) => item.unit === "degrees"));
+  const biomechanics = output.evidence.attempts.failed.phases.flatMap((phase) => phase.metrics);
+  assert(biomechanics.some((item) => /projected mass-center travel/i.test(item.label)));
+  assert(biomechanics.some((item) => /candidate support span/i.test(item.label)));
+  assert(biomechanics.some((item) => /moment-arm proxy/i.test(item.label) && /not torque or force/i.test(item.description)));
   const contacts = Object.values(output.evidence.attempts).flatMap((attemptValue) => attemptValue.phases.flatMap((phase) => phase.contacts));
   assert(contacts.length > 0);
   assert(contacts.every((contact) => contact.status !== "confirmed"));

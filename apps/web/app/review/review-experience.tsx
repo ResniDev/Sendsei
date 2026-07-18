@@ -3,6 +3,8 @@
 import type { AttemptKind, CvEvidence, LandmarkFrame, Phase, Point, Review } from "@sendsei/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { alignedTime } from "@/lib/analysis/timeline-alignment";
+import { projectedCenterOfMass, type Point2D } from "@/lib/analysis/pose-biomechanics";
+import type { PoseLandmarkName } from "@/lib/analysis/pose-evidence";
 
 const LIMB_LINES: [string, string][] = [
   ["head", "left_shoulder"],
@@ -23,6 +25,13 @@ const LIMB_LINES: [string, string][] = [
 
 function formatTime(ms: number) {
   return `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0")}`;
+}
+
+function formatMetricValue(value: number, unit: string) {
+  if (unit === "ms") return `${Math.round(value)} ms`;
+  if (unit === "degrees") return `${value.toFixed(1)}°`;
+  if (unit === "ratio") return value.toFixed(2);
+  return value.toFixed(3);
 }
 
 function findPhase(phases: Phase[], time: number) {
@@ -65,6 +74,20 @@ function ReviewStage({
 }) {
   const frame = nearestFrame(phase, time);
   const points = frame?.points ?? {};
+  const massCenter = projectedCenterOfMass(points as Partial<Record<PoseLandmarkName, Point2D>>);
+  const contactCenters = phase.contacts.flatMap((contact) => {
+    const hold = holds.find((candidate) => candidate.id === contact.hold_id);
+    if (!hold?.polygon.length) return [];
+    return [{
+      x: hold.polygon.reduce((total, point) => total + point[0], 0) / hold.polygon.length,
+      y: hold.polygon.reduce((total, point) => total + point[1], 0) / hold.polygon.length,
+    }];
+  });
+  const supportBounds = contactCenters.length >= 2 ? {
+    minX: Math.min(...contactCenters.map((point) => point.x)),
+    maxX: Math.max(...contactCenters.map((point) => point.x)),
+    centerX: (Math.min(...contactCenters.map((point) => point.x)) + Math.max(...contactCenters.map((point) => point.x))) / 2,
+  } : null;
   const hasVideo = playableVideoUrl(videoUrl);
 
   return (
@@ -107,6 +130,11 @@ function ReviewStage({
           {Object.entries(points).map(([id, point]) => visiblePoint(point) ? (
             <circle key={id} cx={point.x * 1000} cy={point.y * 700} r="8" className="skeleton-point" />
           ) : null)}
+          {massCenter && supportBounds && <>
+            <line x1={supportBounds.minX * 1000} y1={massCenter.y * 700} x2={supportBounds.maxX * 1000} y2={massCenter.y * 700} className="support-span-line" />
+            <line x1={supportBounds.centerX * 1000} y1={massCenter.y * 700} x2={massCenter.x * 1000} y2={massCenter.y * 700} className="moment-arm-line" />
+            <circle cx={massCenter.x * 1000} cy={massCenter.y * 700} r="13" className="mass-center-point" />
+          </>}
         </svg>
         {!hasVideo && <span className="fixture-badge">Sample visualization · no source video</span>}
         {hasVideo && !frame && <span className="fixture-badge">Pose unavailable at this moment</span>}
@@ -191,6 +219,10 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
   const failedPhase = useMemo(() => findPhase(evidence.attempts.failed.phases, time), [evidence, time]);
   const referencePhase = useMemo(() => reference ? findPhase(reference.phases, referenceTime) : null, [reference, referenceTime]);
   const qualityReason = failedPhase.low_quality_reasons[0];
+  const biomechanics = failedPhase.metrics.filter((metric) => (
+    metric.unit === "degrees"
+    || /mass-center|support|balance|moment-arm|hip travel|wrist span/i.test(metric.label)
+  )).slice(0, 10);
   const divergenceTime = evidence.evidence_frames.find((frame) =>
     frame.frame_id === review.first_divergence.failed_frame_id)?.time_ms ?? 0;
 
@@ -219,6 +251,24 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
         ))}
       </div>
       {qualityReason && <div className="evidence-warning"><strong>Evidence note</strong><span>{qualityReason}</span></div>}
+
+      {biomechanics.length > 0 && (
+        <section className="biomechanics-panel" aria-label="Visible 2D biomechanics for the current phase">
+          <div className="biomechanics-heading">
+            <div><p className="eyebrow">Current phase · 2D biomechanics</p><h2>Measured on the image, not inferred as force.</h2></div>
+            <p>Negative balance margin means the projected mass-center proxy sits outside the horizontal candidate-contact span. Moment arm is normalized—not torque.</p>
+          </div>
+          <div className="biomechanics-grid">
+            {biomechanics.map((metric) => (
+              <article key={metric.id}>
+                <span>{metric.label}</span>
+                <strong>{formatMetricValue(metric.value, metric.unit)}</strong>
+                <p>{metric.description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="review-grid">
         <article className="divergence-card">

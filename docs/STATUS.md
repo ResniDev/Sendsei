@@ -1,6 +1,6 @@
 # Sendsei build status
 
-Updated: 2026-07-17 — standalone game-review iteration
+Updated: 2026-07-17 — projected-support biomechanics iteration
 
 ## Real capability now
 
@@ -15,6 +15,10 @@ Updated: 2026-07-17 — standalone game-review iteration
 - [x] Retry temporary transfer failures and reconcile job status after phone backgrounding or reconnecting.
 - [x] Render uploaded videos with synchronized playback, evidence-only skeleton overlays, phases, limitations, one cue, and one drill.
 - [x] Calculate coarse image-plane elbow/knee angles, hip travel, wrist-span ratio, and torso lean.
+- [x] Calculate joint-angle ranges, torso-angle change, weighted projected body-center travel, candidate support span, signed balance margin, and a normalized gravity moment-arm proxy.
+- [x] Draw projected body center, candidate support span, and moment-arm overlays in the review player and expose phase-specific biomechanics metrics.
+- [x] Rank a projected support excursion as a standalone priority moment when the body-center proxy is visibly outside multiple stationary endpoint candidates.
+- [x] Keep visible hold silhouette classification separate from grip type; endpoint-only zones abstain, and grip type remains unknown without a real hold crop or user confirmation.
 - [x] Detect stationary visible wrist/foot endpoint zones as `candidate` or `ambiguous`; never label them confirmed contacts.
 - [x] Cluster nearby endpoint zones from both attempts into stable shared candidate-hold IDs.
 - [x] Compare candidate contact sequences only after at least one matching shared contact and surface the first differing candidate event.
@@ -26,7 +30,7 @@ Updated: 2026-07-17 — standalone game-review iteration
 
 The current analyzer is a functional phone-first prototype. Sparse video frames are decoded and analyzed in the browser before upload. The hosted path stores and verifies either one standalone attempt or an attempt/reference pair, then produces a deterministic review from the compact phone motion/pose evidence.
 
-It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. Candidate hold zones are spatial endpoint clusters, not recognized wall holds or confirmed physical contacts. The current three phases remain broad setup, movement, and settle windows.
+It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. Candidate hold zones are spatial endpoint clusters, not recognized wall holds or confirmed physical contacts. Projected support, balance margin, and moment arm are normalized 2D proxies—not force, torque, or proof of why a climber fell. The current three phases remain broad setup, movement, and settle windows.
 
 ## Required next work — ordered
 
@@ -71,6 +75,8 @@ It does **not** yet run authoritative frame-by-frame CV over the uploaded source
 - Standalone game review without a successful send: **working prototype**
 - Durable ingestion and playback: **working prototype**
 - 2D pose and coarse biomechanics: **working, advisory**
+- Projected body-center/support/moment-arm mechanics: **working, advisory 2D proxies**
+- Visible hold shape and grip type: **schema + abstention groundwork; real hold crops not implemented**
 - Shared candidate hold/contact sequence: **groundwork working, unconfirmed**
 - Real route understanding and corrected contacts: **not implemented**
 - Contact-driven phase alignment and true BetaDiff: **not implemented**

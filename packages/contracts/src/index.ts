@@ -14,6 +14,13 @@ export interface Hold {
   label: string;
   polygon: [number, number][];
   role: "start" | "finish" | "hand" | "foot" | "mixed";
+  appearance?: {
+    visible_shape: "compact" | "elongated" | "large_volume" | "small_feature" | "unclassified";
+    grip_type: "jug" | "crimp" | "sloper" | "pinch" | "pocket" | "unknown";
+    source: "confirmed_wall_polygon" | "user_confirmed" | "endpoint_zone_only";
+    confidence: number;
+    note: string;
+  };
 }
 
 export interface Contact {
