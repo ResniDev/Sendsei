@@ -238,6 +238,29 @@ async def get_video(job_id: str, kind: str) -> FileResponse:
     return FileResponse(path, media_type="video/mp4")
 
 
+_reel_lock = threading.Lock()
+
+
+@app.get("/v1/analysis/jobs/{job_id}/review-reel.mp4")
+async def get_review_reel(job_id: str) -> FileResponse:
+    # PROPOSED additive endpoint — not yet part of analysis-job.schema.json;
+    # needs partner sign-off before the web app depends on it. Rendered
+    # lazily from the job's evidence + normalized reference clip and cached.
+    job = _get_job(job_id)
+    if job["state"] != "succeeded":
+        raise HTTPException(409, f"job is {job['state']}, not succeeded")
+    base = _job_dir(job_id)
+    out = base / "review_reel.mp4"
+    if not out.is_file():
+        from pipeline.render_review import render as render_reel
+        with _reel_lock:
+            if not out.is_file():
+                render_reel(base / "evidence" / "cv_evidence.json",
+                            base / "work" / "reference_norm.mp4", out,
+                            attempt_key="reference", intro=True)
+    return FileResponse(out, media_type="video/mp4")
+
+
 def _process_job(job: dict) -> None:
     job_id = job["job_id"]
     base = _job_dir(job_id)
@@ -265,18 +288,21 @@ def _process_job(job: dict) -> None:
 
         _set_progress(job, "comparing_attempts")
         from pipeline import evidence as evidence_mod
-        failed_attempt, failed_frames, holds = results["failed"]
-        reference_attempt, reference_frames, _ = results["reference"]
+        failed_attempt, failed_frames, holds, failed_notes = results["failed"]
+        reference_attempt, reference_frames, _, reference_notes = results["reference"]
         limitations = [
             "All measurements are 2D image-plane observations from a single fixed camera; "
             "depth, force, and definitive causality are not observable.",
             "Automated divergence comparison is not enabled yet in this pipeline version.",
         ]
+        for kind, notes in (("failed", failed_notes), ("reference", reference_notes)):
+            limitations += [f"{kind} attempt: {note}" for note in notes]
         doc = evidence_mod.assemble(holds, reference_attempt, reference_frames,
                                     failed_attempt, failed_frames, limitations)
         for frame in doc["evidence_frames"]:
             frame["image_url"] = (f"{_public_url()}/v1/analysis/jobs/{job_id}/frames/"
                                   f"{frame['frame_id']}.png")
+        evidence_mod.stamp_hash(doc)  # URLs changed since assemble()
         (base / "evidence" / "cv_evidence.json").parent.mkdir(exist_ok=True)
         (base / "evidence" / "cv_evidence.json").write_text(json.dumps(doc, indent=2))
 
@@ -316,32 +342,64 @@ def _grounded_review(doc: dict) -> dict:
 
 
 def _stub_review(doc: dict) -> dict:
-    """Deterministic, clearly-labeled placeholder built only from real IDs."""
-    ref_phases = doc["attempts"]["reference"]["phases"]
-    target = next((p for p in ref_phases if p["evidence_quality"] != "high"), ref_phases[0])
+    """Deterministic, clearly-labeled placeholder built only from real pipeline data.
+
+    Timeline marks and the highlighted moment come straight from the CV
+    pipeline's flags/key_moments; the coaching fields stay explicit
+    placeholders until the GPT reviewer (REVIEW_URL) is connected.
+    """
+    ref = doc["attempts"]["reference"]
+    ref_phases = ref["phases"]
+    phases_by_id = {p["phase_id"]: p for p in ref_phases}
+
+    marks = []
+    for phase in ref_phases:
+        for flag in phase.get("flags", []):
+            limbs = ", ".join(limb.replace("_", " ") for limb in flag["limbs"])
+            holds_txt = ", ".join(flag["hold_ids"])
+            detail = (f": {limbs}" if limbs else "") + (f" on {holds_txt}" if holds_txt else "")
+            marks.append({
+                "time_ms": flag["window"]["start_ms"],
+                "phase_id": phase["phase_id"],
+                "kind": flag["kind"],
+                "text": f"{flag['kind'].replace('_', ' ')}{detail} "
+                        f"({flag['evidence_quality']} evidence)",
+                "metric_ids": flag["metric_ids"],
+                "evidence_quality": flag["evidence_quality"],
+            })
+    marks.sort(key=lambda m: (m["time_ms"], m["phase_id"], m["kind"]))
+
+    key_moments = ref.get("key_moments", [])
+    target = (phases_by_id.get(key_moments[0]["phase_id"]) if key_moments
+              else next((p for p in ref_phases if p["evidence_quality"] != "high"),
+                        ref_phases[0]))
     frames = {f["attempt"]: f for f in doc["evidence_frames"]
               if f["phase_id"] == target["phase_id"]}
     fallback = doc["evidence_frames"][0]
-    metric_ids = [m["id"] for m in target["metrics"]]
+    top_kind = key_moments[0]["kind"].replace("_", " ") if key_moments else "n/a"
     return {
         "contract_version": CONTRACT,
-        "summary": "Development placeholder review: the GPT-grounded reviewer was not "
-                   "reachable, so no coaching interpretation is included.",
+        "summary": "Development placeholder review: timeline marks below are the CV "
+                   "pipeline's deterministic observations; the GPT-grounded reviewer "
+                   "was not reachable, so no coaching interpretation is included.",
         "first_divergence": {
             "phase_id": target["phase_id"],
             "failed_frame_id": frames.get("failed", fallback)["frame_id"],
             "reference_frame_id": frames.get("reference", fallback)["frame_id"],
-            "observation": f"Phase {target['phase_id']} ({target['label']}) has "
+            "observation": f"Top-ranked key moment ({top_kind}) is in phase "
+                           f"{target['phase_id']} ({target['label']}), "
+                           f"{target['start_ms']}-{target['end_ms']} ms, with "
                            f"{target['evidence_quality']} evidence quality.",
-            "inference": "No inference: automated divergence analysis and the grounded "
-                         "reviewer are not enabled in this development build.",
+            "inference": "No inference: the grounded reviewer is not connected in this "
+                         "development build.",
             "evidence_quality": "insufficient",
-            "metric_ids": metric_ids,
+            "metric_ids": [m["id"] for m in target["metrics"]],
             "alternative_explanations": [],
         },
-        "timeline_marks": [],
+        "timeline_marks": marks,
         "one_cue": "No cue available yet: this is a development placeholder without a "
                    "grounded review.",
         "drill": "No drill available yet.",
-        "limitations": ["This placeholder contains no model-generated coaching content."],
+        "limitations": ["This placeholder contains no model-generated coaching content; "
+                        "timeline marks are deterministic CV observations only."],
     }

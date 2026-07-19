@@ -9,13 +9,31 @@ from .io import Track
 from .phases import PhaseSeg
 
 STILL_SPEED = 0.004  # normalized units/frame for hip stillness
+MIN_NET_FOR_SWAY = 0.01  # net displacement below this makes the sway ratio unstable
 
 
 def phase_metrics(seg: PhaseSeg, attempt_letter: str, hip: Track) -> list[dict]:
-    sel = np.where((hip.time_ms >= seg.start_ms) & (hip.time_ms <= seg.end_ms)
-                   & ~np.isnan(hip.x))[0]
     metrics: list[dict] = []
     prefix = f"M-{attempt_letter}-{seg.phase_id}"
+
+    metrics.append({
+        "id": f"{prefix}-DUR", "label": "Phase duration",
+        "value": float(seg.end_ms - seg.start_ms), "unit": "ms",
+        "description": "Wall-clock time between the contact-state changes bounding this phase.",
+    })
+
+    regrabs = sum(e.regrab_count - 1 for e in seg.contacts
+                  if seg.start_ms <= e.start_ms < seg.end_ms)
+    if regrabs > 0:
+        metrics.append({
+            "id": f"{prefix}-REGRABS", "label": "Contact readjustments",
+            "value": float(regrabs), "unit": "count",
+            "description": "Number of times a limb briefly left and re-established the same "
+                           "hold (merged overlap runs) for contacts starting in this phase.",
+        })
+
+    sel = np.where((hip.time_ms >= seg.start_ms) & (hip.time_ms <= seg.end_ms)
+                   & ~np.isnan(hip.x))[0]
     if sel.size < 3:
         return metrics
 
@@ -41,4 +59,16 @@ def phase_metrics(seg: PhaseSeg, attempt_letter: str, hip: Track) -> list[dict]:
         "unit": "normalized",
         "description": "Net 2D displacement of the hip midpoint over the phase; not a 3D or center-of-mass measurement.",
     })
+
+    # Path length vs net displacement: how much the hip wandered per unit of
+    # actual progress. Only meaningful when the hip actually moved somewhere.
+    path_len = float(np.sum(speed))
+    if drift >= MIN_NET_FOR_SWAY:
+        metrics.append({
+            "id": f"{prefix}-SWAY", "label": "Hip path/displacement ratio",
+            "value": round(path_len / drift, 2), "unit": "ratio",
+            "description": "Total 2D hip path length divided by net displacement over the "
+                           "phase; 2D image-plane measure, only emitted when net displacement "
+                           f">= {MIN_NET_FOR_SWAY}.",
+        })
     return metrics

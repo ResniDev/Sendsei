@@ -1,57 +1,27 @@
-# Sendsei CV — deterministic evidence pipeline
+# services/cv — deterministic evidence pipeline (Gabo)
 
-This package is the deterministic boundary between uploaded videos and later climbing analysis. It does three things today:
+Turns climbing videos into `cv_evidence.json`: landmarks, contacts, phases,
+alignment and evidence frames. See `../../GABO_PLAN.md` for the day-by-day plan.
 
-1. re-probes and validates an uploaded video instead of trusting browser metadata;
-2. selects stable, bounded frame timestamps and decodes those frames with OpenCV;
-3. runs MediaPipe Pose Landmarker in `VIDEO` mode and exports normalized 2D landmarks with visibility and presence.
-
-It never invents evidence. Missing media, an unavailable decoder, a missing model, an unavailable MediaPipe runtime, and insufficient pose visibility all produce an explicit `abstained` result with a machine-readable reason.
-
-## Local setup
-
-Use Python 3.11 or 3.12 for the full MediaPipe runtime. FFmpeg must be on your `PATH` for the local worker and video-processing spike.
+Currently: **single-attempt review timeline** (pipeline `cv-0.2.0` + review
+reel + local worker). One command reproduces every demo artifact:
 
 ```powershell
-cd services/cv
-python -m venv .venv
+cd services\cv
+.\demo.ps1     # pipeline (self-checked) -> negative examples -> review reel
+```
+
+## Setup (Windows, once)
+
+```powershell
+winget install Gyan.FFmpeg     # then reopen the terminal so ffmpeg is on PATH
+
+cd services\cv
+py -3.12 -m venv .venv         # MediaPipe needs Python <= 3.12 (NOT the default 3.14)
 .venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python spike\download_model.py
+pip install -r requirements.txt
+python spike\download_model.py # Pose Landmarker Heavy (~30 MB)
 ```
-
-The model is downloaded outside source control by the helper. You can also place an official Pose Landmarker Heavy `.task` file at `models/pose_landmarker_heavy.task` manually.
-
-The dependency-free unit suite does not need OpenCV, MediaPipe, or a model:
-
-```powershell
-$env:PYTHONPATH = "src"
-python -m unittest discover -s tests -v
-```
-
-## Pipeline boundary
-
-```python
-from pathlib import Path
-
-from sendsei_cv import MediaPolicy, MediaPipePoseAdapter, inspect_video, sample_video
-
-video = Path("attempt.mp4")
-probe = inspect_video(video, policy=MediaPolicy())
-if probe.abstention:
-    # Map the reason to analysis_failed / unsupported_video as appropriate.
-    raise RuntimeError(probe.abstention.message)
-
-samples = sample_video(video, duration_ms=probe.metadata.duration_ms, sample_count=75)
-pose = MediaPipePoseAdapter(Path("models/pose_landmarker_heavy.task")).analyze(samples)
-if pose.status == "abstained":
-    # Surface "insufficient visibility"; do not create coaching feedback.
-    raise RuntimeError(pose.abstention.message)
-```
-
-Defaults mirror the shared `0.1.0` upload contract: 45 seconds maximum, 100 MiB maximum, one pose, segmentation disabled, and 75 reproducible samples. Client-side quality scores remain advisory; this service is authoritative for media validity.
-
-The adapter exports image-normalized `x`, `y`, and model-relative `z` values. The values are not calibrated wall depth or true 3D biomechanics.
 
 ## Phase 0 spike
 
@@ -84,6 +54,34 @@ The demo hold map (`data/holds.demo.json`) was authored from dwell-cluster
 analysis (`data/wall_dwell.png` shows the clusters over the wall frame) and is
 **pending human confirmation**.
 
+The document carries `pipeline_version` and `evidence_hash` (sha256 of its
+canonical JSON, hash field excluded) so a demo artifact can be traced to the
+exact pipeline output that produced it.
+
+## Review reel
+
+Chess.com-style review video rendered strictly from `cv_evidence.json` + the
+normalized clip — hold polygons with active-contact highlighting, per-phase
+pose sample, timeline bar (phase ticks, flag pins, ranked key-moment pins,
+playhead), mechanical event banners with the flag's evidence frame inset, and
+a top-out freeze quoting the limitation. No advice, causality, or narrative.
+
+```powershell
+.venv\Scripts\python.exe -m pipeline.render_review --evidence out\cv_evidence.json `
+    --video spike\sucessTrim_norm.mp4 --out out\review_reel.mp4 --intro
+```
+
+Two runs on the same inputs produce a byte-identical MP4 (on the same
+FFmpeg/x264 build — pin the build when deploying).
+
+## Negative examples
+
+`python -m pipeline.negatives --evidence out\cv_evidence.json --out
+out\negative_examples.json` extracts every moment the pipeline downgraded or
+abstained (low/insufficient phases and flags, non-confirmed contacts) plus
+documented dataset gaps — grounding for when the GPT reviewer must qualify
+rather than interpret.
+
 ## Worker (ANALYSIS_PIPELINE_URL)
 
 Local implementation of the `analysis-job.schema.json` contract that
@@ -96,7 +94,9 @@ Local implementation of the `analysis-job.schema.json` contract that
 Point the web app at it with `ANALYSIS_PIPELINE_URL=http://127.0.0.1:8787`.
 Endpoints: `POST /v1/analysis/jobs`, `PUT /v1/analysis/uploads/{asset}`,
 `POST /v1/analysis/jobs/{id}/uploads-complete`, `GET /v1/analysis/jobs/{id}`,
-`GET .../result`, plus frame/video serving for the review UI. Optional env:
+`GET .../result`, plus frame/video serving for the review UI, and
+`GET .../review-reel.mp4` (lazily rendered + cached; **proposed** addition to
+the analysis-job contract, pending partner sign-off). Optional env:
 `ANALYSIS_PIPELINE_TOKEN` (bearer auth), `REVIEW_URL` (web /api/reviews for the
 GPT-grounded review; a labeled deterministic stub is used when unset),
 `HOLDS_PATH`, `WORKER_PUBLIC_URL`.
