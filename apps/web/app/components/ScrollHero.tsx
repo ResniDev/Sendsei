@@ -144,7 +144,7 @@ export function ScrollHero() {
       const scanOpacity = smoothstep(.21, .28, progress) * (1 - smoothstep(.47, .53, progress));
       const graySweep = grayProgress * 120;
       const detailOpacity = 1 - focusOut * .58 + focusIn * .58;
-      const style = hero.style as unknown as HeroStyle;
+      const style = hero.style;
 
       style.setProperty("--wall-gray-opacity", grayProgress.toFixed(4));
       style.setProperty("--wall-gray-head", `${(graySweep - 20).toFixed(2)}%`);
