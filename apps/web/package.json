@@ -17,7 +17,8 @@
     "@paper-design/shaders-react": "^0.0.77",
     "next": "16.2.10",
     "react": "19.2.7",
-    "react-dom": "19.2.7"
+    "react-dom": "19.2.7",
+    "sendsei": "file:../.."
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.45.1",
