@@ -18,6 +18,10 @@ test("renders the Sendsei landing page", async () => {
   assert.equal((html.match(/data-hold-id=/g) ?? []).length, 25);
   assert.match(html, /sendsei-holds-logo-classic-clean\.png/);
   assert.match(html, /Place the blue route/);
+  assert.match(html, /data-placement-editor-handle/);
+  assert.match(html, /Move panel/);
+  assert.match(html, /Edit final logo/);
+  assert.match(html, /both layouts save independently/);
   assert.doesNotMatch(html, /codex-preview|SkeletonPreview|react-loading-skeleton/);
 });
 
