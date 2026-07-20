@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AppHeader } from "./components/AppHeader";
+import { ScrollHero } from "./components/ScrollHero";
 
 const method = [
   ["01", "Review", "Analyze one attempt on its own, or add a successful reference for comparison."],
@@ -10,31 +11,8 @@ const method = [
 export default function Home() {
   return (
     <main>
-      <AppHeader />
-      <section className="hero shell">
-        <div className="hero-copy">
-          <p className="eyebrow">Game review for climbers</p>
-          <h1>See the move that changed the send.</h1>
-          <p className="hero-lede">
-            Sendsei reviews one climbing attempt like game film—highlighting a priority moment and one cue. Add a successful reference when you want direct comparison.
-          </p>
-          <div className="hero-actions">
-            <Link className="button button-primary" href="/review">Try the sample review</Link>
-            <Link className="button button-ghost" href="/analyze">Analyze on my phone</Link>
-          </div>
-          <p className="trust-line"><span /> Evidence first · no fake send scores · no account required</p>
-        </div>
-        <div className="hero-visual" aria-label="Illustrative comparison of two climbing attempts">
-          <div className="route-line route-line-a" />
-          <div className="route-line route-line-b" />
-          <div className="hold hold-1">01</div>
-          <div className="hold hold-2">02</div>
-          <div className="hold hold-3">03</div>
-          <div className="hold hold-4">04</div>
-          <div className="divergence-pin"><span>First divergence</span><strong>17.6s</strong></div>
-          <p className="visual-caption">Failed attempt <span /> Reference send</p>
-        </div>
-      </section>
+      <AppHeader overlay />
+      <ScrollHero />
 
       <section className="method shell" aria-labelledby="method-title">
         <div className="section-heading">
