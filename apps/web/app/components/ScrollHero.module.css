@@ -8,7 +8,7 @@
 }
 
 .hero[data-motion="enabled"] {
-  height: 220svh;
+  height: 245svh;
 }
 
 .sticky {
@@ -48,7 +48,23 @@
 
 .wallGray {
   opacity: var(--wall-gray-opacity);
-  will-change: opacity;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 var(--wall-gray-head),
+    rgba(0, 0, 0, .58) var(--wall-gray-mid),
+    transparent var(--wall-gray-tail),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 var(--wall-gray-head),
+    rgba(0, 0, 0, .58) var(--wall-gray-mid),
+    transparent var(--wall-gray-tail),
+    transparent 100%
+  );
+  will-change: opacity, mask-image;
 }
 
 .wallVignette {
@@ -59,9 +75,73 @@
     linear-gradient(180deg, rgba(8, 10, 9, .28), transparent 22%, transparent 73%, rgba(8, 10, 9, .2));
 }
 
-.logoPlane {
+.analysisGlow {
   position: absolute;
   z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--analysis-glow-opacity);
+  will-change: opacity;
+}
+
+.analysisGlow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(49, 87, 255, .18), transparent 7%, transparent 93%, rgba(40, 104, 255, .18)),
+    linear-gradient(180deg, rgba(104, 87, 245, .16), transparent 7%, transparent 93%, rgba(49, 87, 255, .13));
+  filter: blur(12px);
+  animation: analysisFallbackBreath 6.8s cubic-bezier(.45, 0, .2, 1) infinite;
+}
+
+.analysisShader {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  opacity: .96;
+  filter: saturate(1.08);
+  animation: analysisShaderBreath 6.8s cubic-bezier(.45, 0, .2, 1) infinite;
+  will-change: opacity, filter;
+}
+
+.analysisScan {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: -4%;
+  width: 108%;
+  height: 18svh;
+  pointer-events: none;
+  opacity: var(--analysis-scan-opacity);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(72, 89, 255, .025) 34%,
+    rgba(226, 229, 255, .18) 49%,
+    rgba(83, 97, 255, .07) 53%,
+    transparent 100%
+  );
+  filter: blur(7px);
+  transform: translate3d(0, var(--analysis-scan-y), 0);
+  will-change: opacity, transform;
+}
+
+@keyframes analysisFallbackBreath {
+  0%, 16%, 100% { opacity: .78; }
+  50%, 70% { opacity: .08; }
+}
+
+@keyframes analysisShaderBreath {
+  0%, 16%, 100% { opacity: .98; filter: saturate(1.08) brightness(1.04); }
+  50%, 70% { opacity: .12; filter: saturate(.92) brightness(.82); }
+}
+
+.logoPlane {
+  position: absolute;
+  z-index: 3;
   top: 44svh;
   left: 46vw;
   width: min(18vw, 340px);
@@ -104,7 +184,12 @@
   display: block;
   object-fit: contain;
   transform-origin: 50% 50%;
-  filter: saturate(.72) brightness(.94) contrast(.97) drop-shadow(0 4px 4px rgba(0, 0, 0, .28));
+  filter:
+    grayscale(var(--route-gray))
+    saturate(calc(.72 + var(--route-highlight) * .24))
+    brightness(calc(.94 + var(--route-highlight) * .06))
+    contrast(.97)
+    drop-shadow(0 4px 4px rgba(0, 0, 0, .28));
   will-change: transform;
   user-select: none;
 }
@@ -121,6 +206,10 @@
   pointer-events: auto;
 }
 
+.hero[data-placement="enabled"] .animatedHolds {
+  opacity: 1;
+}
+
 .hero[data-placement="enabled"] .hold {
   pointer-events: auto;
   cursor: grab;
@@ -133,6 +222,19 @@
 
 .hero[data-placement="enabled"] .hold[data-selected] {
   filter: saturate(.82) brightness(1.02) drop-shadow(0 0 3px #d7ff38) drop-shadow(0 5px 5px rgba(0, 0, 0, .34));
+}
+
+.hero[data-placement="enabled"][data-editing-logo] .logoPlane {
+  cursor: grab;
+  touch-action: none;
+}
+
+.hero[data-placement="enabled"][data-editing-logo] .logoPlane:active {
+  cursor: grabbing;
+}
+
+.hero[data-placement="enabled"][data-editing-logo] .hold {
+  pointer-events: none;
 }
 
 .hero[data-placement="enabled"] .copy {
@@ -159,15 +261,20 @@
   border: 1px solid rgba(255, 255, 255, .55);
   border-radius: 14px;
   box-shadow: 0 16px 60px rgba(0, 0, 0, .24);
-  transform: translateX(-50%);
+  transform: translate3d(calc(-50% + var(--placement-editor-x, 0px)), var(--placement-editor-y, 0px), 0);
   backdrop-filter: blur(14px);
 }
 
-.placementEditor > div:first-child {
+.placementHeader {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+
+.placementHeader > div {
+  display: grid;
+  gap: 2px;
 }
 
 .placementEditor strong {
@@ -184,6 +291,32 @@
 .placementEditor p,
 .placementEditor small {
   color: rgba(17, 21, 16, .64);
+}
+
+.placementHandle {
+  min-height: 34px;
+  padding: 0 11px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(17, 21, 16, .18);
+  border-radius: 999px;
+  color: #111510;
+  background: rgba(255, 255, 255, .8);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.placementHandle span {
+  margin-right: 4px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.placementEditor[data-panel-dragging] .placementHandle {
+  cursor: grabbing;
 }
 
 .placementActions {
@@ -212,6 +345,11 @@
 .placementActions a {
   color: #fff;
   background: #111510;
+}
+
+.placementActions button:disabled {
+  opacity: .38;
+  cursor: not-allowed;
 }
 
 .copy {
@@ -386,13 +524,24 @@
 
 @media (max-width: 700px) {
   .hero { min-height: 680px; }
-  .hero[data-motion="enabled"] { height: 175svh; }
+  .hero[data-motion="enabled"] { height: 195svh; }
   .sticky { min-height: 680px; }
   .wallMedia { transform-origin: 50% 44%; }
   .wallVignette {
     background:
       linear-gradient(180deg, rgba(8, 10, 9, .28), transparent 20%, transparent 50%, rgba(8, 10, 9, .78) 82%, rgba(8, 10, 9, .9)),
       linear-gradient(90deg, rgba(8, 10, 9, .18), transparent 24%, transparent 76%, rgba(8, 10, 9, .15));
+  }
+  .analysisGlow { opacity: var(--analysis-glow-opacity); }
+  .analysisGlow::before {
+    background:
+      linear-gradient(90deg, rgba(49, 87, 255, .32), transparent 12%, transparent 88%, rgba(40, 104, 255, .32)),
+      linear-gradient(180deg, rgba(104, 87, 245, .28), transparent 10%, transparent 91%, rgba(49, 87, 255, .18));
+    filter: blur(10px);
+  }
+  .analysisShader {
+    opacity: 1;
+    filter: saturate(1.18) brightness(1.16);
   }
   .logoPlane {
     top: 36svh;
@@ -429,7 +578,8 @@
   .routeLabel { top: 78px; right: 16px; }
   .scrollCue { right: 13px; bottom: 31px; }
   .hero[data-placement="enabled"] .placementEditor { top: 72px; }
-  .placementEditor > div:first-child { align-items: flex-start; flex-direction: column; gap: 2px; }
+  .placementHeader { align-items: flex-start; }
+  .placementHeader > div { min-width: 0; }
 }
 
 @media (max-height: 760px) and (min-width: 701px) {
@@ -450,4 +600,8 @@
   .copyDetails { transform: none; }
   .scrollCue,
   .routeLabel { display: none; }
+  .analysisGlow::before,
+  .analysisShader { animation: none; }
+  .analysisShader { display: none; }
+  .analysisScan { display: none; }
 }

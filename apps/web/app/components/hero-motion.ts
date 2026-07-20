@@ -43,6 +43,6 @@ export function holdMotionFrame(
     x: initialX * (1 - localProgress) + metrics.viewportWidth * hold.route.arcX / 100 * arc * arcScale,
     y: initialY * (1 - localProgress) + metrics.viewportHeight * hold.route.arcY / 100 * arc * arcScale,
     scale: (metrics.mobile ? hold.route.mobileScale : hold.route.scale) * (1 - localProgress) + localProgress,
-    rotation: hold.route.rotation * (1 - localProgress),
+    rotation: (metrics.mobile ? hold.route.mobileRotation : hold.route.rotation) * (1 - localProgress),
   };
 }
