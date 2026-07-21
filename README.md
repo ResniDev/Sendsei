@@ -2,6 +2,25 @@
 
 Sendsei turns a fixed-camera bouldering attempt—and optionally a successful reference—into an evidence-grounded Game Review. It identifies the earliest defensible key moment or divergence, explains what changed without inventing hidden causes, and gives the climber one actionable cue.
 
+## Screenshots
+
+![Sendsei — see the move that changed the send](docs/screenshots/landing-desktop.png)
+
+Game film for climbing: one attempt becomes a ranked timeline of key moments, each mark either **written by the reviewer** or **measured by the pipeline**.
+
+![Analysis timeline](docs/screenshots/review-timeline.png)
+
+Every hold is *derived* from where limbs came to rest—not detected—and overlaid on the real footage with pose-to-hold tracking.
+
+![Evidence overlay](docs/screenshots/review-video-overlay.png)
+
+Phone-first, from capture to review:
+
+<p>
+  <img src="docs/screenshots/landing-mobile.png" width="45%" alt="Landing on mobile">
+  <img src="docs/screenshots/review-mobile.png" width="45%" alt="Review on mobile">
+</p>
+
 ## Current status
 
 The phone-first analysis groundwork is active. Capture, adaptive live 2D camera/body checks, on-device color-locked route confirmation, resilient hosted upload, durable job status, bundled 2D pose, confirmed-hold contact matching, plausible beta graphs, synchronized real-video review playback, and grounded review contracts are available without requiring a PC.
