@@ -9,16 +9,10 @@ import styles from "./job-review-loader.module.css";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; evidence: CvEvidence; review: Review; reviewMeta?: ReviewMeta }
+  | { status: "ready"; evidence: CvEvidence; review: Review }
   | { status: "error"; message: string };
 
-interface ReviewMeta {
-  provider?: string;
-  model?: string;
-  usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number };
-}
-
-type ReviewBundle = GroundedReviewOutput & ReviewMeta;
+type ReviewBundle = GroundedReviewOutput;
 
 function unwrapOutput(value: unknown): ReviewBundle | null {
   if (!value || typeof value !== "object") return null;
@@ -52,7 +46,6 @@ export function JobReviewLoader({ jobId }: { jobId: string }) {
           status: "ready",
           evidence: output.evidence,
           review: output.review,
-          reviewMeta: { provider: output.provider, model: output.model, usage: output.usage },
         });
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -62,7 +55,7 @@ export function JobReviewLoader({ jobId }: { jobId: string }) {
     return () => controller.abort();
   }, [jobId]);
 
-  if (state.status === "ready") return <ReviewExperience evidence={state.evidence} review={state.review} reviewMeta={state.reviewMeta} />;
+  if (state.status === "ready") return <ReviewExperience evidence={state.evidence} review={state.review} />;
   return (
     <section className={styles.stateCard} aria-live="polite">
       {state.status === "loading" ? (

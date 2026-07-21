@@ -21,11 +21,7 @@ export default async function ReviewPage({
     await requirePageUser(`/review?job_id=${encodeURIComponent(jobId)}`);
     return <main className="review-page"><AppHeader compact /><JobReviewLoader jobId={jobId} /></main>;
   }
-  const analysis = liveAnalysisJson as unknown as GroundedReviewOutput & {
-    provider?: string;
-    model?: string;
-    usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number };
-  };
+  const analysis = liveAnalysisJson as unknown as GroundedReviewOutput;
   const validation = validateGroundedReviewOutput(analysis);
   if (!validation.valid) throw new Error(`Demo analysis is invalid: ${validation.errors.join(", ")}`);
   const frameUrls = Object.fromEntries(
@@ -37,7 +33,6 @@ export default async function ReviewPage({
       <ReviewExperience
         evidence={analysis.evidence}
         review={analysis.review}
-        reviewMeta={{ provider: analysis.provider, model: analysis.model, usage: analysis.usage }}
         mediaOverrides={{
           routeName: "Access the Inaccessible · Live CV Review",
           videos: { failed: "/demo/long-analysis.mp4" },

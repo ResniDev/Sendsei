@@ -34,7 +34,8 @@ test("renders the validated real-video AI review from the production Next runtim
   const html = await response.text();
   assert.match(html, /AI Game Review/);
   assert.match(html, /Access the Inaccessible/);
-  assert.match(html, /DeepSeek V4 Flash/i);
+  assert.match(html, /AI analysis engine[\s\S]*Analysis/i);
+  assert.doesNotMatch(html, /DeepSeek|deepseek-v4/i);
   assert.match(html, /focus on planting your feet/);
   assert.doesNotMatch(html, /North Wall|Lime V4|Sample game review/i);
 });
