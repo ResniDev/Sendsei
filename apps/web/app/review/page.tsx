@@ -19,8 +19,8 @@ export default async function ReviewPage({
     if (!/^[A-Za-z0-9_-]{6,128}$/.test(jobId)) throw new Error("Invalid analysis job ID.");
     return <main className="review-page"><AppHeader compact /><JobReviewLoader jobId={jobId} /></main>;
   }
-  const evidence = evidenceJson as CvEvidence;
-  const review = reviewJson as Review;
+  const evidence = evidenceJson as unknown as CvEvidence;
+  const review = reviewJson as unknown as Review;
   const validation = validateReviewReferences(evidence, review);
   if (!validation.valid) throw new Error(`Fixture references are invalid: ${validation.errors.join(", ")}`);
   return <main className="review-page"><AppHeader compact /><ReviewExperience evidence={evidence} review={review} /></main>;
