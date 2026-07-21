@@ -24,13 +24,23 @@ type OpenAIResponseBody = {
 };
 
 export class GroundedReviewError extends Error {
+  // Plain fields rather than TypeScript parameter properties: the latter need
+  // type-directed emit, which Node's --experimental-strip-types cannot do, and
+  // that is how the tests import this module.
+  readonly code: "openai_not_configured" | "review_failed" | "invalid_model_output";
+  readonly retryable: boolean;
+  readonly details: string[];
+
   constructor(
     message: string,
-    readonly code: "openai_not_configured" | "review_failed" | "invalid_model_output",
-    readonly retryable: boolean,
-    readonly details: string[] = [],
+    code: "openai_not_configured" | "review_failed" | "invalid_model_output",
+    retryable: boolean,
+    details: string[] = [],
   ) {
     super(message);
+    this.code = code;
+    this.retryable = retryable;
+    this.details = details;
   }
 }
 
