@@ -244,20 +244,32 @@ export function validateReviewReferences(
   );
   const errors: string[] = [];
 
-  const requireId = (kind: string, id: string, ids: Set<string>) => {
-    if (!ids.has(id)) errors.push(`Unknown ${kind}: ${id}`);
+  // Defensive: a model can return a structurally-malformed review (null
+  // first_divergence, missing arrays). Turn that into a validation failure the
+  // caller reports as invalid_model_output, never a raw crash.
+  const requireId = (kind: string, id: unknown, ids: Set<string>) => {
+    if (typeof id !== "string" || !ids.has(id)) errors.push(`Unknown ${kind}: ${String(id)}`);
   };
 
-  requireId("phase_id", review.first_divergence.phase_id, phaseIds);
-  requireId("frame_id", review.first_divergence.failed_frame_id, frameIds);
-  if (review.first_divergence.reference_frame_id) {
-    requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  const divergence = review.first_divergence;
+  if (!divergence || typeof divergence !== "object") {
+    errors.push("Missing first_divergence");
+  } else {
+    requireId("phase_id", divergence.phase_id, phaseIds);
+    requireId("frame_id", divergence.failed_frame_id, frameIds);
+    if (divergence.reference_frame_id) {
+      requireId("frame_id", divergence.reference_frame_id, frameIds);
+    }
+    (Array.isArray(divergence.metric_ids) ? divergence.metric_ids : []).forEach((id) =>
+      requireId("metric_id", id, metricIds),
+    );
   }
-  review.first_divergence.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
 
-  review.timeline_marks.forEach((mark) => {
-    requireId("phase_id", mark.phase_id, phaseIds);
-    mark.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
+  (Array.isArray(review.timeline_marks) ? review.timeline_marks : []).forEach((mark) => {
+    requireId("phase_id", mark?.phase_id, phaseIds);
+    (Array.isArray(mark?.metric_ids) ? mark.metric_ids : []).forEach((id) =>
+      requireId("metric_id", id, metricIds),
+    );
   });
 
   return { valid: errors.length === 0, errors };

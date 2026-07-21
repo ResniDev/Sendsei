@@ -202,7 +202,7 @@ async function createDeepSeekReview(
   config: Extract<ReviewRuntimeConfig, { provider: "deepseek" }>,
 ): Promise<GroundedReviewResult> {
   if (!config.apiKey) throw new GroundedReviewError("The DeepSeek review service is not configured yet.", "review_not_configured", false);
-  const schemaPrompt = `${SYSTEM_INSTRUCTIONS}\n\nReturn one JSON object and no prose. It must match this JSON Schema: ${JSON.stringify(reviewOutputSchema)}\nDeepSeek receives structured CV evidence only. Do not claim to have visually inspected image URLs.`;
+  const schemaPrompt = `${SYSTEM_INSTRUCTIONS}\n\nReturn one JSON object and no prose. It must match this JSON Schema: ${JSON.stringify(reviewOutputSchema)}\nfirst_divergence is REQUIRED: always return it as a complete object with a real phase_id and failed_frame_id drawn from the evidence — never null and never omitted. If evidence is thin, still pick the earliest defensible phase and mark evidence_quality accordingly.\nDeepSeek receives structured CV evidence only. Do not claim to have visually inspected image URLs.`;
   let response: Response;
   try {
     response = await fetch("https://api.deepseek.com/chat/completions", {
@@ -245,6 +245,11 @@ async function createDeepSeekReview(
   };
 }
 
+// Chat models are nondeterministic: a given sample can omit first_divergence or
+// cite an ID that isn't in the bundle. Those are caught as invalid_model_output;
+// re-sampling almost always fixes them, so retry a few times before giving up.
+const MAX_REVIEW_ATTEMPTS = 3;
+
 export async function createGroundedReview(evidence: CvEvidence, userIdentifier: string): Promise<GroundedReviewResult> {
   let config: ReviewRuntimeConfig;
   try {
@@ -255,7 +260,20 @@ export async function createGroundedReview(evidence: CvEvidence, userIdentifier:
       : "The review provider is not configured.";
     throw new GroundedReviewError(message, "review_not_configured", false);
   }
-  return config.provider === "openai"
+  const runOnce = () => config.provider === "openai"
     ? createOpenAIReview(evidence, userIdentifier, config)
     : createDeepSeekReview(evidence, userIdentifier, config);
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < MAX_REVIEW_ATTEMPTS; attempt++) {
+    try {
+      return await runOnce();
+    } catch (error) {
+      lastError = error;
+      const retryable = error instanceof GroundedReviewError
+        && (error.code === "invalid_model_output" || (error.code === "review_failed" && error.retryable));
+      if (!retryable || attempt === MAX_REVIEW_ATTEMPTS - 1) throw error;
+    }
+  }
+  throw lastError;
 }
