@@ -7,10 +7,15 @@ Environment:
     ANALYSIS_PIPELINE_TOKEN  optional Bearer token required on job endpoints
     WORKER_PUBLIC_URL        base URL used inside evidence documents
                              (default http://127.0.0.1:8787)
-    REVIEW_URL               optional web endpoint that turns evidence into a
-                             GPT-grounded review (apps/web /api/reviews); a
-                             deterministic labeled stub is used when unset.
-    HOLDS_PATH               hold map (default data/holds.demo.json)
+    REVIEW_URL               web endpoint that turns evidence into a grounded
+                             review (apps/web /api/reviews). Unset means no
+                             review at all, which fails the job by default.
+    REVIEW_REQUIRED          "0" lets a job succeed with a stubbed review; the
+                             result is then marked [UNREVIEWED]. Default "1".
+    HOLDS_PATH               manual hold map. Omit to derive holds from limb
+                             dwell clusters (pipeline/holds_auto.py).
+    HOLDS_FALLBACK_PATH      map used when derivation finds too few clusters
+                             (default data/holds.demo.json)
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import os
 import re
 import threading
 import traceback
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -28,7 +34,9 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import processing
+from . import processing  # noqa: F401 - also puts CV_ROOT on sys.path for `contracts`
+
+import contracts  # noqa: E402 - must follow the sys.path insert in processing
 
 CV_ROOT = Path(__file__).parents[1]
 JOBS_ROOT = CV_ROOT / "out" / "jobs"
@@ -47,6 +55,20 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
 
 _jobs: dict[str, dict] = {}
 _lock = threading.Lock()
+
+
+class ReviewUnavailable(RuntimeError):
+    """The grounded reviewer did not answer and a stub is not acceptable."""
+
+
+def _review_required() -> bool:
+    """Whether a stubbed review should fail the job (default: yes).
+
+    Set REVIEW_REQUIRED=0 to let a job succeed without the grounded reviewer.
+    The result is then explicitly marked so nobody mistakes placeholder
+    coaching text for a real review.
+    """
+    return os.environ.get("REVIEW_REQUIRED", "1") != "0"
 
 
 def _now() -> str:
@@ -69,7 +91,7 @@ def _job_dir(job_id: str) -> Path:
 def _persist(job: dict) -> None:
     d = _job_dir(job["job_id"])
     d.mkdir(parents=True, exist_ok=True)
-    (d / "job.json").write_text(json.dumps(job, indent=2))
+    (d / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
 
 
 def _check_auth(request: Request) -> None:
@@ -84,7 +106,7 @@ def _get_job(job_id: str) -> dict:
     if job is None:
         path = _job_dir(job_id) / "job.json"
         if path.exists():
-            job = json.loads(path.read_text())
+            job = json.loads(path.read_text(encoding="utf-8"))
             with _lock:
                 _jobs[job_id] = job
     if job is None:
@@ -208,7 +230,7 @@ async def get_result(job_id: str, request: Request) -> dict:
     job = _get_job(job_id)
     if job["state"] != "succeeded":
         raise HTTPException(409, f"job is {job['state']}, not succeeded")
-    return json.loads((_job_dir(job_id) / "result.json").read_text())
+    return json.loads((_job_dir(job_id) / "result.json").read_text(encoding="utf-8"))
 
 
 @app.get("/v1/analysis/jobs/{job_id}/frames/{name}")
@@ -261,12 +283,41 @@ async def get_review_reel(job_id: str) -> FileResponse:
     return FileResponse(out, media_type="video/mp4")
 
 
+def _resolve_holds(work: Path, job_id: str) -> tuple[Path, list[str]]:
+    """Pick the hold map for this job: manual override, or derived from dwell.
+
+    Must run after pose extraction — derivation reads both clips' landmarks.
+    Returns (path, limitation notes to record in the evidence document).
+    """
+    override = os.environ.get("HOLDS_PATH")
+    if override:
+        return Path(override), ["Hold polygons were supplied manually via HOLDS_PATH "
+                                "and are unconfirmed against the wall."]
+
+    from pipeline import holds_auto
+    from pipeline.io import load_tracks
+    from pipeline.smoothing import smooth_all
+
+    clips = {kind: smooth_all(load_tracks(work / f"{kind}.landmarks.json")[0])
+             for kind in ATTEMPTS}
+    doc = holds_auto.derive_holds(clips, route_id=f"auto-{job_id}",
+                                  route_name="Derived wall map")
+    if len(doc["holds"]) < 3:
+        fallback = Path(os.environ.get("HOLDS_FALLBACK_PATH",
+                                       CV_ROOT / "data" / "holds.demo.json"))
+        return fallback, [
+            f"Hold derivation found only {len(doc['holds'])} dwell clusters, too few to "
+            "analyse; the hand-authored demo map was used instead and almost certainly "
+            "does not match this wall."]
+    # Written once and re-read by both attempts so each sees byte-identical input.
+    return holds_auto.write_holds(doc, work / "holds.derived.json"), [doc["limitation"]]
+
+
 def _process_job(job: dict) -> None:
     job_id = job["job_id"]
     base = _job_dir(job_id)
     work = base / "work"
     work.mkdir(exist_ok=True)
-    holds_path = Path(os.environ.get("HOLDS_PATH", CV_ROOT / "data" / "holds.demo.json"))
     try:
         _set_progress(job, "extracting_frames")
         for kind in ATTEMPTS:
@@ -277,6 +328,7 @@ def _process_job(job: dict) -> None:
             processing.extract_landmarks(work / f"{kind}_norm.mp4", work / f"{kind}.landmarks.json")
 
         _set_progress(job, "tracking_holds")
+        holds_path, holds_notes = _resolve_holds(work, job_id)
         results = {}
         for kind, letter in (("failed", "F"), ("reference", "R")):
             video_url = f"{_public_url()}/v1/analysis/jobs/{job_id}/videos/{kind}.mp4"
@@ -293,8 +345,11 @@ def _process_job(job: dict) -> None:
         limitations = [
             "All measurements are 2D image-plane observations from a single fixed camera; "
             "depth, force, and definitive causality are not observable.",
-            "Automated divergence comparison is not enabled yet in this pipeline version.",
+            "Divergence between the two attempts is assessed by the grounded reviewer "
+            "from both attempts' phases, flags and metrics; the CV pipeline emits no "
+            "precomputed divergence candidates and makes no causal claim.",
         ]
+        limitations += holds_notes
         for kind, notes in (("failed", failed_notes), ("reference", reference_notes)):
             limitations += [f"{kind} attempt: {note}" for note in notes]
         doc = evidence_mod.assemble(holds, reference_attempt, reference_frames,
@@ -304,10 +359,10 @@ def _process_job(job: dict) -> None:
                                   f"{frame['frame_id']}.png")
         evidence_mod.stamp_hash(doc)  # URLs changed since assemble()
         (base / "evidence" / "cv_evidence.json").parent.mkdir(exist_ok=True)
-        (base / "evidence" / "cv_evidence.json").write_text(json.dumps(doc, indent=2))
+        (base / "evidence" / "cv_evidence.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
 
         _set_progress(job, "grounding_review", state="reviewing")
-        review = _grounded_review(doc)
+        review, review_status = _grounded_review(doc, job_id)
 
         result = {
             "contract_version": CONTRACT,
@@ -315,30 +370,101 @@ def _process_job(job: dict) -> None:
             "generated_at": _now(),
             "evidence": doc,
             "review": review,
+            "review_status": review_status,
         }
-        (base / "result.json").write_text(json.dumps(result, indent=2))
+        # Written even on reviewer failure so frames, evidence and the reel stay
+        # inspectable while debugging.
+        (base / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+        if review_status["source"] != "openai":
+            if _review_required():
+                raise ReviewUnavailable(
+                    review_status["error"] or "the grounded reviewer was unreachable")
+            # REVIEW_REQUIRED=0: succeed, but make the degradation impossible to miss.
+            review["summary"] = "[UNREVIEWED] " + review.get("summary", "")
+            doc["limitations"].append(
+                "The grounded reviewer did not run for this analysis; the coaching "
+                f"fields are deterministic placeholders. Reason: {review_status['error']}")
+            evidence_mod.stamp_hash(doc)
+            (base / "evidence" / "cv_evidence.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            result["evidence"] = doc
+            (base / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         _set_progress(job, "complete", state="succeeded", message="Analysis ready.")
     except Exception as exc:  # noqa: BLE001 - job must end in a reportable state
+        # `code` must come from the contract enum in packages/contracts/src/analysis.ts.
+        code = "review_failed" if isinstance(exc, ReviewUnavailable) else "analysis_failed"
         with _lock:
             job["state"] = "failed"
-            job["error"] = {"message": str(exc), "detail": traceback.format_exc(limit=5)}
+            job["error"] = {
+                "code": code,
+                "message": str(exc),
+                "retryable": code == "review_failed",
+                "detail": traceback.format_exc(limit=5),
+            }
             job["updated_at"] = _now()
             _persist(job)
 
 
-def _grounded_review(doc: dict) -> dict:
+def _grounded_review(doc: dict, job_id: str) -> tuple[dict, dict]:
+    """Return (review, review_status).
+
+    `review_status.source` is "openai" only when the grounded reviewer actually
+    answered. Every failure path records why, because a silently-stubbed review
+    that still reports `succeeded` is indistinguishable from a real one.
+    """
+    status = {"source": "stub", "attempted": False, "error": None,
+              "http_status": None, "model": None}
     review_url = os.environ.get("REVIEW_URL")
-    if review_url:
+    if not review_url:
+        status["error"] = "REVIEW_URL is not set; the grounded reviewer was never called."
+        return _stub_review(doc), status
+
+    status["attempted"] = True
+    # session_id is required by apps/web /api/reviews; job ids already satisfy
+    # its ^[A-Za-z0-9_-]{8,128}$ guard.
+    body = json.dumps({"evidence": doc, "session_id": job_id}).encode()
+    req = urllib.request.Request(
+        review_url, data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            payload = json.loads(resp.read())
+    except urllib.error.HTTPError as err:
+        # The response body carries the web app's error code
+        # (openai_not_configured, invalid_model_output, ...) — the single most
+        # useful diagnostic, so never discard it.
+        detail = ""
         try:
-            req = urllib.request.Request(
-                review_url, data=json.dumps({"evidence": doc}).encode(),
-                headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                payload = json.loads(resp.read())
-            return payload.get("review", payload)
-        except Exception:  # noqa: BLE001 - fall back to the labeled stub
+            detail = err.read().decode("utf-8", "replace")[:500]
+        except Exception:  # noqa: BLE001 - diagnostics must not mask the error
             pass
-    return _stub_review(doc)
+        status["http_status"] = err.code
+        status["error"] = f"HTTP {err.code} from {review_url}: {detail}"
+        return _stub_review(doc), status
+    except Exception as exc:  # noqa: BLE001 - network/timeout/decode
+        status["error"] = f"{type(exc).__name__}: {exc}"
+        return _stub_review(doc), status
+
+    review = payload.get("review", payload)
+    if not isinstance(review, dict) or "summary" not in review:
+        status["error"] = f"reviewer returned an unusable payload: {str(payload)[:300]}"
+        return _stub_review(doc), status
+    status["source"] = "openai"
+    status["model"] = payload.get("model")
+    return review, status
+
+
+# Which epistemic bucket each CV flag falls into. `observed` = read directly off
+# the pose track; `calculated` = derived from a metric threshold; `inferred` =
+# a ranking across phases, which is the only one that is not a direct reading.
+MARK_CATEGORY = {
+    "regrab": "observed",
+    "low_visibility": "observed",
+    "long_dwell": "calculated",
+    "quick_execution": "calculated",
+    "high_sway": "calculated",
+    "crux_candidate": "inferred",
+}
 
 
 def _stub_review(doc: dict) -> dict:
@@ -353,21 +479,29 @@ def _stub_review(doc: dict) -> dict:
     phases_by_id = {p["phase_id"]: p for p in ref_phases}
 
     marks = []
+    seen_ids: set[str] = set()
     for phase in ref_phases:
         for flag in phase.get("flags", []):
             limbs = ", ".join(limb.replace("_", " ") for limb in flag["limbs"])
             holds_txt = ", ".join(flag["hold_ids"])
             detail = (f": {limbs}" if limbs else "") + (f" on {holds_txt}" if holds_txt else "")
+            mark_id = f"TM-R-{phase['phase_id']}-{flag['kind']}"
+            suffix = 2
+            while mark_id in seen_ids:
+                mark_id = f"TM-R-{phase['phase_id']}-{flag['kind']}-{suffix}"
+                suffix += 1
+            seen_ids.add(mark_id)
             marks.append({
-                "time_ms": flag["window"]["start_ms"],
+                "id": mark_id,
                 "phase_id": phase["phase_id"],
-                "kind": flag["kind"],
-                "text": f"{flag['kind'].replace('_', ' ')}{detail} "
-                        f"({flag['evidence_quality']} evidence)",
+                "at_ms": flag["window"]["start_ms"],
+                "label": flag["kind"].replace("_", " ").title(),
+                "category": MARK_CATEGORY[flag["kind"]],
+                "note": f"{flag['kind'].replace('_', ' ')}{detail} "
+                        f"({flag['evidence_quality']} evidence) — {flag['formula']}",
                 "metric_ids": flag["metric_ids"],
-                "evidence_quality": flag["evidence_quality"],
             })
-    marks.sort(key=lambda m: (m["time_ms"], m["phase_id"], m["kind"]))
+    marks.sort(key=lambda m: (m["at_ms"], m["phase_id"], m["id"]))
 
     key_moments = ref.get("key_moments", [])
     target = (phases_by_id.get(key_moments[0]["phase_id"]) if key_moments
@@ -377,7 +511,7 @@ def _stub_review(doc: dict) -> dict:
               if f["phase_id"] == target["phase_id"]}
     fallback = doc["evidence_frames"][0]
     top_kind = key_moments[0]["kind"].replace("_", " ") if key_moments else "n/a"
-    return {
+    review = {
         "contract_version": CONTRACT,
         "summary": "Development placeholder review: timeline marks below are the CV "
                    "pipeline's deterministic observations; the GPT-grounded reviewer "
@@ -403,3 +537,7 @@ def _stub_review(doc: dict) -> dict:
         "limitations": ["This placeholder contains no model-generated coaching content; "
                         "timeline marks are deterministic CV observations only."],
     }
+    # The stub and the OpenAI reviewer must emit the same shape; validating here
+    # is what keeps them from drifting apart again.
+    contracts.Review.model_validate(review)
+    return review
