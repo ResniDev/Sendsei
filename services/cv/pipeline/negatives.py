@@ -81,7 +81,7 @@ def main() -> None:
     doc = json.loads(args.evidence.read_text(encoding="utf-8"))
     pack = build(doc)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(pack, indent=2))
+    args.out.write_text(json.dumps(pack, indent=2), encoding="utf-8")
     print(f"Negative examples: {len(pack['cases'])} cases, "
           f"{len(pack['documented_gaps'])} documented gaps -> {args.out}")
 

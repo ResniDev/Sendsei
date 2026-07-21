@@ -83,13 +83,27 @@ export interface LandmarkFrame {
   points: Record<string, Point>;
 }
 
-export interface PhaseContactChange {
+/** A limb/hold pair gained or lost at a phase boundary. */
+export interface LimbHold {
   limb: Limb;
   hold_id: string;
 }
 
+export type FlagKind =
+  | "regrab"
+  | "long_dwell"
+  | "quick_execution"
+  | "high_sway"
+  | "low_visibility"
+  | "crux_candidate";
+
+/**
+ * One observable event produced by a fixed pipeline rule. `formula` carries the
+ * literal rule that fired — surface it verbatim rather than paraphrasing, so a
+ * measurement can never be mistaken for an interpretation.
+ */
 export interface PhaseFlag {
-  kind: "crux_candidate" | "regrab" | "high_sway" | "long_dwell" | "quick_execution" | "low_visibility";
+  kind: FlagKind;
   phase_id: string;
   window: { start_ms: number; end_ms: number };
   limbs: Limb[];
@@ -101,10 +115,11 @@ export interface PhaseFlag {
   quality_reasons: string[];
 }
 
+/** Top-ranked flags, ordered by fixed flag-kind priority. A mechanical ranking. */
 export interface KeyMoment {
   rank: number;
   phase_id: string;
-  kind: PhaseFlag["kind"];
+  kind: FlagKind;
   time_ms: number;
   formula: string;
 }
@@ -115,13 +130,14 @@ export interface Phase {
   start_ms: number;
   end_ms: number;
   contacts: Contact[];
-  established?: PhaseContactChange[];
-  released?: PhaseContactChange[];
   landmarks: LandmarkFrame[];
   metrics: Metric[];
-  flags?: PhaseFlag[];
   evidence_quality: EvidenceQuality;
   low_quality_reasons: string[];
+  // Optional: emitted by cv-0.2.0+, absent from the 0.1.0 sample fixture.
+  established?: LimbHold[];
+  released?: LimbHold[];
+  flags?: PhaseFlag[];
 }
 
 export interface Attempt {
@@ -129,6 +145,7 @@ export interface Attempt {
   duration_ms: number;
   phases: Phase[];
   key_moments?: KeyMoment[];
+  /** Present only when analysis stopped before the clip ended (e.g. top-out). */
   analysis_end_ms?: number;
 }
 
@@ -171,6 +188,7 @@ export interface CvEvidence {
   divergence_candidates: DivergenceCandidate[];
   evidence_frames: EvidenceFrame[];
   limitations: string[];
+  /** sha256 of the document's canonical JSON, this field excluded. */
   evidence_hash?: string;
 }
 
@@ -226,20 +244,32 @@ export function validateReviewReferences(
   );
   const errors: string[] = [];
 
-  const requireId = (kind: string, id: string, ids: Set<string>) => {
-    if (!ids.has(id)) errors.push(`Unknown ${kind}: ${id}`);
+  // Defensive: a model can return a structurally-malformed review (null
+  // first_divergence, missing arrays). Turn that into a validation failure the
+  // caller reports as invalid_model_output, never a raw crash.
+  const requireId = (kind: string, id: unknown, ids: Set<string>) => {
+    if (typeof id !== "string" || !ids.has(id)) errors.push(`Unknown ${kind}: ${String(id)}`);
   };
 
-  requireId("phase_id", review.first_divergence.phase_id, phaseIds);
-  requireId("frame_id", review.first_divergence.failed_frame_id, frameIds);
-  if (review.first_divergence.reference_frame_id) {
-    requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  const divergence = review.first_divergence;
+  if (!divergence || typeof divergence !== "object") {
+    errors.push("Missing first_divergence");
+  } else {
+    requireId("phase_id", divergence.phase_id, phaseIds);
+    requireId("frame_id", divergence.failed_frame_id, frameIds);
+    if (divergence.reference_frame_id) {
+      requireId("frame_id", divergence.reference_frame_id, frameIds);
+    }
+    (Array.isArray(divergence.metric_ids) ? divergence.metric_ids : []).forEach((id) =>
+      requireId("metric_id", id, metricIds),
+    );
   }
-  review.first_divergence.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
 
-  review.timeline_marks.forEach((mark) => {
-    requireId("phase_id", mark.phase_id, phaseIds);
-    mark.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
+  (Array.isArray(review.timeline_marks) ? review.timeline_marks : []).forEach((mark) => {
+    requireId("phase_id", mark?.phase_id, phaseIds);
+    (Array.isArray(mark?.metric_ids) ? mark.metric_ids : []).forEach((id) =>
+      requireId("metric_id", id, metricIds),
+    );
   });
 
   return { valid: errors.length === 0, errors };

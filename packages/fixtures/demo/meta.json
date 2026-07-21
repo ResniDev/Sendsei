@@ -1,0 +1,8 @@
+{
+  "job_id": "job-20260718212918-237750",
+  "generated_at": "2026-07-20T12:00:00Z",
+  "pipeline_version": "cv-0.2.0",
+  "evidence_hash": "sha256:fa6dd0f5297dc8a8105dec666bbf643310169067cd4ceb92cb17fb5eeb69bf5b",
+  "review_source": "stub",
+  "review_model": null
+}

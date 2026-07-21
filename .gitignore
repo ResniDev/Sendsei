@@ -33,6 +33,10 @@ venv/
 *.avi
 *.mkv
 !packages/fixtures/**/*.mp4
+# The baked demo (services/cv/scripts/bake_demo.py) is served statically so the
+# hosted review works with no worker. Only ever bake consented footage into it:
+# committing here publishes the clip.
+!apps/web/public/demo/**
 
 # Pipeline outputs
 services/cv/out/

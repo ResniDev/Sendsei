@@ -1,6 +1,6 @@
 [
   {
-    "AllowedOrigins": ["https://sendsei.vercel.app"],
+    "AllowedOrigins": ["https://REPLACE-WITH-EXACT-DEPLOYED-ORIGIN.vercel.app"],
     "AllowedMethods": ["PUT", "GET", "HEAD"],
     "AllowedHeaders": ["Content-Type"],
     "MaxAgeSeconds": 3600

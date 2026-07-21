@@ -121,6 +121,13 @@ export function AnalysisStatus({ jobId }: { jobId: string }) {
         if (job.error?.code === "capture_quality_too_low") {
           setView("insufficient");
           setMessage(job.error.message || "The clips do not show enough reliable detail for an honest comparison.");
+        } else if (job.error?.code === "review_failed") {
+          // The measurements succeeded; only the coaching step did not. Say so
+          // rather than surfacing the reviewer's raw diagnostic text.
+          setView("failed");
+          setMessage(
+            "Your clips were measured successfully, but the coaching review could not be generated. Nothing about the movement analysis failed.",
+          );
         } else {
           setView("failed");
           setMessage(job.error?.message || "The analysis stopped before a review could be produced.");

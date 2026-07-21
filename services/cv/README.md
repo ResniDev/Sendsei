@@ -4,7 +4,7 @@ Turns climbing videos into `cv_evidence.json`: landmarks, contacts, phases,
 alignment and evidence frames. See `../../GABO_PLAN.md` for the day-by-day plan.
 
 Currently: **single-attempt review timeline** (pipeline `cv-0.2.0` + review
-reel). One command reproduces every demo artifact:
+reel + local worker). One command reproduces every demo artifact:
 
 ```powershell
 cd services\cv
