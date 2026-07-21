@@ -82,13 +82,15 @@ function withPlacement(hold: HeroHold, placement: RoutePlacement | undefined, mo
 
 export function ScrollHero() {
   const heroRef = useRef<HTMLElement>(null);
+  const stickyRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLDivElement>(null);
   const holdRefs = useRef<Array<HTMLImageElement | null>>([]);
 
   useLayoutEffect(() => {
     const hero = heroRef.current;
+    const sticky = stickyRef.current;
     const logo = logoRef.current;
-    if (!hero || !logo) return;
+    if (!hero || !sticky || !logo) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const mobile = window.matchMedia("(max-width: 900px)");
@@ -183,7 +185,7 @@ export function ScrollHero() {
 
     const readProgress = () => {
       const bounds = hero.getBoundingClientRect();
-      const travel = Math.max(1, hero.offsetHeight - window.innerHeight);
+      const travel = Math.max(1, hero.offsetHeight - sticky.offsetHeight);
       targetProgress = clamp01(-bounds.top / travel);
     };
 
@@ -207,6 +209,17 @@ export function ScrollHero() {
 
     const requestRender = () => {
       readProgress();
+
+      // The sticky boundary follows the real scroll position. Render its end
+      // states immediately so eased motion can never trail into the next section.
+      if (targetProgress === 0 || targetProgress === 1) {
+        if (frameId) cancelAnimationFrame(frameId);
+        frameId = 0;
+        displayedProgress = targetProgress;
+        render(displayedProgress);
+        return;
+      }
+
       if (!frameId) {
         lastFrameTime = performance.now();
         frameId = requestAnimationFrame(tick);
@@ -510,7 +523,7 @@ export function ScrollHero() {
         "--progress": 1,
       } as HeroStyle}
     >
-      <div className={styles.sticky}>
+      <div className={styles.sticky} ref={stickyRef}>
         <div className={styles.wallMedia} aria-hidden="true">
           <picture className={styles.wallPicture}>
             <source media="(max-width: 900px)" srcSet="/hero/wall-mobile-color.webp" />
