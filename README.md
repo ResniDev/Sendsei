@@ -2,6 +2,25 @@
 
 Sendsei turns a fixed-camera bouldering attempt—and optionally a successful reference—into an evidence-grounded Game Review. It identifies the earliest defensible key moment or divergence, explains what changed without inventing hidden causes, and gives the climber one actionable cue.
 
+## Screenshots
+
+![Sendsei — see the move that changed the send](docs/screenshots/landing-desktop.png)
+
+Every attempt becomes a **Live CV Review**: an evidence-grounded engine walks the move phase by phase, citing only measurements the pipeline actually produced.
+
+![Live CV Review — analysis engine](docs/screenshots/review-analysis.png)
+
+It ends where coaching should — one priority moment and one actionable cue, with the observed evidence and the inference kept visibly separate.
+
+![Priority moment and one cue](docs/screenshots/review-coaching.png)
+
+Phone-first, from capture to review:
+
+<p>
+  <img src="docs/screenshots/landing-mobile.png" width="45%" alt="Landing on mobile">
+  <img src="docs/screenshots/review-mobile.png" width="45%" alt="Live CV Review on mobile">
+</p>
+
 ## Current status
 
 The phone-first analysis groundwork is active. Capture, adaptive live 2D camera/body checks, on-device color-locked route confirmation, resilient hosted upload, durable job status, bundled 2D pose, confirmed-hold contact matching, plausible beta graphs, synchronized real-video review playback, and grounded review contracts are available without requiring a PC.
