@@ -182,7 +182,7 @@ class EvidenceFrame(BaseModel):
 
 class CvEvidence(BaseModel):
     model_config = STRICT
-    contract_version: Literal["0.1.0"] = CONTRACT_VERSION
+    contract_version: Literal["0.2.0"] = CONTRACT_VERSION
     pipeline_version: str
     route: Route
     attempts: dict[AttemptKind, Attempt]
