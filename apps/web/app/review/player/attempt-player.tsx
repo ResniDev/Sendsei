@@ -4,7 +4,6 @@ import type { AttemptKind, Contact, Hold, LandmarkFrame } from "@sendsei/contrac
 import { formatTime } from "../review-data";
 import { HoldOverlay } from "./hold-overlay";
 import { PoseOverlay } from "./pose-overlay";
-import type { AttemptPlayer } from "./use-attempt-player";
 
 const TITLES: Record<AttemptKind, string> = {
   failed: "Failed attempt",
@@ -13,7 +12,9 @@ const TITLES: Record<AttemptKind, string> = {
 
 export function AttemptPlayerView({
   kind,
-  player,
+  videoRef,
+  timeMs,
+  aspect,
   videoUrl,
   holds,
   contacts,
@@ -24,7 +25,9 @@ export function AttemptPlayerView({
   onFocus,
 }: {
   kind: AttemptKind;
-  player: AttemptPlayer;
+  videoRef: React.RefCallback<HTMLVideoElement>;
+  timeMs: number;
+  aspect: number | null;
   videoUrl: string | null;
   holds: Hold[];
   contacts: Contact[];
@@ -36,7 +39,7 @@ export function AttemptPlayerView({
 }) {
   // Match the overlay box to the real video shape once known, so polygons in
   // normalized coordinates land where they belong.
-  const aspectStyle = player.aspect ? { aspectRatio: String(player.aspect) } : undefined;
+  const aspectStyle = aspect ? { aspectRatio: String(aspect) } : undefined;
 
   return (
     <article
@@ -45,13 +48,13 @@ export function AttemptPlayerView({
     >
       <div className="stage-label">
         <span>{TITLES[kind]}</span>
-        <time>{formatTime(player.timeMs)}</time>
+        <time>{formatTime(timeMs)}</time>
       </div>
 
       <div className="video-surface" style={aspectStyle}>
         {videoUrl ? (
           <video
-            ref={player.ref}
+            ref={videoRef}
             src={videoUrl}
             preload="metadata"
             muted

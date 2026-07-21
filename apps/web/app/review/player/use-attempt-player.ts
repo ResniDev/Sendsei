@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface AttemptPlayer {
-  ref: React.RefObject<HTMLVideoElement | null>;
+  videoRef: React.RefCallback<HTMLVideoElement>;
   timeMs: number;
   durationMs: number;
   playing: boolean;
@@ -39,10 +39,9 @@ export function useAttemptPlayer(fallbackDurationMs: number): AttemptPlayer {
   const [aspect, setAspect] = useState<number | null>(null);
   const [rate, setRateState] = useState(1);
 
-  // Keep the fallback in sync when no media is attached (sample-data path).
-  useEffect(() => {
-    if (!ready) setDurationMs(fallbackDurationMs);
-  }, [fallbackDurationMs, ready]);
+  const videoRef = useCallback((video: HTMLVideoElement | null) => {
+    ref.current = video;
+  }, []);
 
   const publish = useCallback((seconds: number) => {
     const next = Math.round(seconds * 1000);
@@ -129,7 +128,12 @@ export function useAttemptPlayer(fallbackDurationMs: number): AttemptPlayer {
   }, []);
 
   return {
-    ref, timeMs, durationMs, playing, ready, aspect,
+    videoRef,
+    timeMs,
+    durationMs: ready ? durationMs : fallbackDurationMs,
+    playing,
+    ready,
+    aspect,
     play, pause, toggle, seek, rate, setRate,
   };
 }

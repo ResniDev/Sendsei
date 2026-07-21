@@ -239,7 +239,9 @@ export function ReviewExperience({
             <AttemptPlayerView
               key={kind}
               kind={kind}
-              player={player}
+              videoRef={player.videoRef}
+              timeMs={player.timeMs}
+              aspect={player.aspect}
               videoUrl={mediaUrl(jobId, attempt.video_url)}
               holds={evidence.route.holds}
               contacts={contacts}

@@ -4,13 +4,13 @@ Sendsei turns two fixed-camera bouldering clips—one failed attempt and one suc
 
 ## Current status
 
-The phone-first analysis groundwork is active. Capture, direct-upload handoff, durable job status, shared contracts, grounded OpenAI review generation, and a complete manual sample are available without running the computer-vision pipeline in the browser.
+The phone-first analysis flow now includes capture, direct-upload handoff, durable job status, shared contracts, the deterministic CV pipeline, grounded review generation, a real-video review timeline, and a baked demo that remains available when hosted services are offline.
 
 - `apps/web`: phone capture, analysis facade, grounded review service, and review UI
 - `packages/contracts`: versioned mobile job/evidence contracts and runtime validation
 - `packages/fixtures`: manual sample evidence and expected review
-- `services/cv`: reserved for Gabo; intentionally untouched
-- `infra`: reserved for Gabo; intentionally untouched
+- `services/cv`: deterministic pose/contact analysis, evidence assembly, review-reel rendering, and worker endpoints
+- `infra`: deployment scaffolding for Modal, R2, and Supabase; code-complete but not yet deployed
 
 ## Run locally
 
