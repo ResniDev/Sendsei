@@ -41,7 +41,7 @@ def _point(lms: dict[int, dict], ids: tuple[int, int], blend: bool) -> tuple[flo
 
 def load_tracks(landmarks_path: Path) -> tuple[dict[str, Track], dict]:
     """Return ({limb -> Track, plus 'hip'}, dump metadata)."""
-    dump = json.loads(Path(landmarks_path).read_text())
+    dump = json.loads(Path(landmarks_path).read_text(encoding="utf-8"))
     frames = dump["frames"]
     n = len(frames)
     names = list(HAND_IDS) + list(FOOT_IDS) + ["hip"]
@@ -69,7 +69,7 @@ def load_tracks(landmarks_path: Path) -> tuple[dict[str, Track], dict]:
 
 def load_holds(holds_path: Path) -> dict:
     """Load a manual hold map: {route_id, route_name, holds: [{id,label,role,polygon}]}."""
-    data = json.loads(Path(holds_path).read_text())
+    data = json.loads(Path(holds_path).read_text(encoding="utf-8"))
     for hold in data["holds"]:
         poly = np.asarray(hold["polygon"], dtype=np.float32)
         if poly.ndim != 2 or poly.shape[0] < 3 or poly.shape[1] != 2:

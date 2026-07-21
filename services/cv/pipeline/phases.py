@@ -14,6 +14,9 @@ from .contacts import LIMBS, ContactEvent
 from .io import Track
 
 MIN_PHASE_MS = 600
+MIN_STABLE_PHASE_MS = 900   # phases shorter than this are merge candidates
+SHUFFLE_DISPLACEMENT = 0.02  # normalized: below this a foot change is a shuffle
+FEET = ("left_foot", "right_foot")
 SHORT_LIMB_NAMES = {"left_hand": "LH", "right_hand": "RH", "left_foot": "LF", "right_foot": "RF"}
 LOW_VIS = 0.5
 
@@ -27,6 +30,8 @@ class PhaseSeg:
     contacts: list[ContactEvent] = field(default_factory=list)
     evidence_quality: str = "insufficient"
     low_quality_reasons: list[str] = field(default_factory=list)
+    established: list[tuple[str, str]] = field(default_factory=list)  # (limb, hold_id) gained
+    released: list[tuple[str, str]] = field(default_factory=list)     # (limb, hold_id) lost
 
 
 def _state_at(t: int, events: list[ContactEvent]) -> frozenset[tuple[str, str]]:
@@ -69,12 +74,16 @@ def segment_phases(
         seg._state = state  # type: ignore[attr-defined]
         segs.append(seg)
 
+    segs = merge_micro_phases(segs, tracks)
+
     hold_labels = {h["id"]: h["label"] for h in holds["holds"]}
     prev_state: frozenset = frozenset()
     for idx, seg in enumerate(segs, start=1):
         seg.phase_id = f"P{idx}"
         state = seg._state  # type: ignore[attr-defined]
         gained = state - prev_state
+        seg.established = sorted(gained)
+        seg.released = sorted(prev_state - state)
         if idx == 1:
             seg.label = "Establish"
         elif gained:
@@ -87,6 +96,63 @@ def segment_phases(
         prev_state = state
         _finalize(seg, seg.contacts, tracks, holds)
     return segs
+
+
+def merge_micro_phases(segs: list[PhaseSeg], tracks: dict[str, Track]) -> list[PhaseSeg]:
+    """Absorb noise phases so the timeline reads as real moves, not jitter.
+
+    Deterministic fixpoint loop; each pass applies the first applicable rule
+    left-to-right: (1) A->B->A bounces collapse into A; (2) a short phase whose
+    state differs from the next phase only in near-still foot contacts merges
+    forward; (3) adjacent identical states collapse.
+    """
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(segs) - 2):
+            a, b, c = segs[i], segs[i + 1], segs[i + 2]
+            if (b.end_ms - b.start_ms < MIN_STABLE_PHASE_MS
+                    and a._state == c._state):  # type: ignore[attr-defined]
+                a.end_ms = c.end_ms
+                a.contacts = _dedupe(a.contacts + b.contacts + c.contacts)
+                del segs[i + 1:i + 3]
+                changed = True
+                break
+        if changed:
+            continue
+        for i in range(len(segs) - 1):
+            seg, nxt = segs[i], segs[i + 1]
+            if seg.end_ms - seg.start_ms >= MIN_STABLE_PHASE_MS:
+                continue
+            diff = seg._state ^ nxt._state  # type: ignore[attr-defined]
+            if not diff or any(limb not in FEET for limb, _ in diff):
+                continue
+            moving_feet = sorted({limb for limb, _ in diff})
+            if all(_net_displacement(tracks[f], seg.start_ms, seg.end_ms)
+                   < SHUFFLE_DISPLACEMENT for f in moving_feet):
+                nxt.start_ms = seg.start_ms
+                nxt.contacts = _dedupe(seg.contacts + nxt.contacts)
+                del segs[i]
+                changed = True
+                break
+        if changed:
+            continue
+        for i in range(len(segs) - 1):
+            if segs[i]._state == segs[i + 1]._state:  # type: ignore[attr-defined]
+                segs[i].end_ms = segs[i + 1].end_ms
+                segs[i].contacts = _dedupe(segs[i].contacts + segs[i + 1].contacts)
+                del segs[i + 1]
+                changed = True
+                break
+    return segs
+
+
+def _net_displacement(track: Track, t0: int, t1: int) -> float:
+    sel = np.where((track.time_ms >= t0) & (track.time_ms <= t1) & ~np.isnan(track.x))[0]
+    if sel.size < 2:
+        return float("inf")  # cannot verify stillness -> never merge on it
+    return float(np.hypot(track.x[sel[-1]] - track.x[sel[0]],
+                          track.y[sel[-1]] - track.y[sel[0]]))
 
 
 def _dedupe(events: list[ContactEvent]) -> list[ContactEvent]:

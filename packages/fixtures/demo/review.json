@@ -1,0 +1,226 @@
+{
+  "contract_version": "0.1.0",
+  "summary": "Development placeholder review: timeline marks below are the CV pipeline's deterministic observations; the GPT-grounded reviewer was not reachable, so no coaching interpretation is included.",
+  "first_divergence": {
+    "phase_id": "P18",
+    "failed_frame_id": "F-0898",
+    "reference_frame_id": "R-0898",
+    "observation": "Top-ranked key moment (crux candidate) is in phase P18 (Release / move), 29933-35567 ms, with medium evidence quality.",
+    "inference": "No inference: the grounded reviewer is not connected in this development build.",
+    "evidence_quality": "insufficient",
+    "metric_ids": [
+      "M-R-P18-DUR",
+      "M-R-P18-PAUSE",
+      "M-R-P18-HIPDRIFT",
+      "M-R-P18-SWAY"
+    ],
+    "alternative_explanations": []
+  },
+  "timeline_marks": [
+    {
+      "id": "TM-R-P2-regrab",
+      "phase_id": "P2",
+      "at_ms": 1367,
+      "label": "Regrab",
+      "category": "observed",
+      "note": "regrab: right hand on H1 (medium evidence) \u2014 same limb+hold overlap runs separated by <700 ms merged; flagged when merged runs > 1",
+      "metric_ids": [
+        "M-R-P2-REGRABS",
+        "M-R-P2-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P3-high_sway",
+      "phase_id": "P3",
+      "at_ms": 2933,
+      "label": "High Sway",
+      "category": "calculated",
+      "note": "high sway (medium evidence) \u2014 hip path/displacement ratio 7.73 > 3.0",
+      "metric_ids": [
+        "M-R-P3-SWAY",
+        "M-R-P3-HIPDRIFT"
+      ]
+    },
+    {
+      "id": "TM-R-P3-long_dwell",
+      "phase_id": "P3",
+      "at_ms": 2933,
+      "label": "Long Dwell",
+      "category": "calculated",
+      "note": "long dwell (medium evidence) \u2014 phase duration 3767 ms > 2.0 x median phase duration (1716 ms)",
+      "metric_ids": [
+        "M-R-P3-DUR",
+        "M-R-P3-PAUSE"
+      ]
+    },
+    {
+      "id": "TM-R-P3-regrab",
+      "phase_id": "P3",
+      "at_ms": 3400,
+      "label": "Regrab",
+      "category": "observed",
+      "note": "regrab: left foot, right foot on H5 (low evidence) \u2014 same limb+hold overlap runs separated by <700 ms merged; flagged when merged runs > 1",
+      "metric_ids": [
+        "M-R-P3-REGRABS",
+        "M-R-P3-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P4-low_visibility",
+      "phase_id": "P4",
+      "at_ms": 6700,
+      "label": "Low Visibility",
+      "category": "observed",
+      "note": "low visibility: right hand on H5 (low evidence) \u2014 mean visibility of a newly-establishing limb below 0.5 during the phase",
+      "metric_ids": [
+        "M-R-P4-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P5-high_sway",
+      "phase_id": "P5",
+      "at_ms": 8533,
+      "label": "High Sway",
+      "category": "calculated",
+      "note": "high sway (medium evidence) \u2014 hip path/displacement ratio 3.9 > 3.0",
+      "metric_ids": [
+        "M-R-P5-SWAY",
+        "M-R-P5-HIPDRIFT"
+      ]
+    },
+    {
+      "id": "TM-R-P6-regrab",
+      "phase_id": "P6",
+      "at_ms": 10533,
+      "label": "Regrab",
+      "category": "observed",
+      "note": "regrab: right hand on H5 (low evidence) \u2014 same limb+hold overlap runs separated by <700 ms merged; flagged when merged runs > 1",
+      "metric_ids": [
+        "M-R-P6-REGRABS",
+        "M-R-P6-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P7-low_visibility",
+      "phase_id": "P7",
+      "at_ms": 11333,
+      "label": "Low Visibility",
+      "category": "observed",
+      "note": "low visibility: right foot on H1 (low evidence) \u2014 mean visibility of a newly-establishing limb below 0.5 during the phase",
+      "metric_ids": [
+        "M-R-P7-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P7-quick_execution",
+      "phase_id": "P7",
+      "at_ms": 11333,
+      "label": "Quick Execution",
+      "category": "calculated",
+      "note": "quick execution: left foot, right foot on H1, H3 (medium evidence) \u2014 phase duration 600 ms < 0.5 x median phase duration (1716 ms) with a new contact established",
+      "metric_ids": [
+        "M-R-P7-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P10-regrab",
+      "phase_id": "P10",
+      "at_ms": 17700,
+      "label": "Regrab",
+      "category": "observed",
+      "note": "regrab: left hand on H9 (low evidence) \u2014 same limb+hold overlap runs separated by <700 ms merged; flagged when merged runs > 1",
+      "metric_ids": [
+        "M-R-P10-REGRABS",
+        "M-R-P10-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P16-high_sway",
+      "phase_id": "P16",
+      "at_ms": 25000,
+      "label": "High Sway",
+      "category": "calculated",
+      "note": "high sway (medium evidence) \u2014 hip path/displacement ratio 4.62 > 3.0",
+      "metric_ids": [
+        "M-R-P16-SWAY",
+        "M-R-P16-HIPDRIFT"
+      ]
+    },
+    {
+      "id": "TM-R-P16-long_dwell",
+      "phase_id": "P16",
+      "at_ms": 25000,
+      "label": "Long Dwell",
+      "category": "calculated",
+      "note": "long dwell (medium evidence) \u2014 phase duration 4133 ms > 2.0 x median phase duration (1716 ms)",
+      "metric_ids": [
+        "M-R-P16-DUR",
+        "M-R-P16-PAUSE"
+      ]
+    },
+    {
+      "id": "TM-R-P16-regrab",
+      "phase_id": "P16",
+      "at_ms": 27700,
+      "label": "Regrab",
+      "category": "observed",
+      "note": "regrab: left hand on H10 (low evidence) \u2014 same limb+hold overlap runs separated by <700 ms merged; flagged when merged runs > 1",
+      "metric_ids": [
+        "M-R-P16-REGRABS",
+        "M-R-P16-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P17-quick_execution",
+      "phase_id": "P17",
+      "at_ms": 29133,
+      "label": "Quick Execution",
+      "category": "calculated",
+      "note": "quick execution: right foot on H8 (medium evidence) \u2014 phase duration 800 ms < 0.5 x median phase duration (1716 ms) with a new contact established",
+      "metric_ids": [
+        "M-R-P17-DUR"
+      ]
+    },
+    {
+      "id": "TM-R-P18-crux_candidate",
+      "phase_id": "P18",
+      "at_ms": 29933,
+      "label": "Crux Candidate",
+      "category": "inferred",
+      "note": "crux candidate (medium evidence) \u2014 highest of (duration/median + readjustment count + sway/threshold) across phases; a mechanical ranking, not a difficulty claim",
+      "metric_ids": [
+        "M-R-P18-DUR",
+        "M-R-P18-SWAY"
+      ]
+    },
+    {
+      "id": "TM-R-P18-high_sway",
+      "phase_id": "P18",
+      "at_ms": 29933,
+      "label": "High Sway",
+      "category": "calculated",
+      "note": "high sway (medium evidence) \u2014 hip path/displacement ratio 11.36 > 3.0",
+      "metric_ids": [
+        "M-R-P18-SWAY",
+        "M-R-P18-HIPDRIFT"
+      ]
+    },
+    {
+      "id": "TM-R-P18-long_dwell",
+      "phase_id": "P18",
+      "at_ms": 29933,
+      "label": "Long Dwell",
+      "category": "calculated",
+      "note": "long dwell (medium evidence) \u2014 phase duration 5634 ms > 2.0 x median phase duration (1716 ms)",
+      "metric_ids": [
+        "M-R-P18-DUR",
+        "M-R-P18-PAUSE"
+      ]
+    }
+  ],
+  "one_cue": "No cue available yet: this is a development placeholder without a grounded review.",
+  "drill": "No drill available yet.",
+  "limitations": [
+    "This placeholder contains no model-generated coaching content; timeline marks are deterministic CV observations only."
+  ]
+}

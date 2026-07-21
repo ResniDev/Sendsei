@@ -14,14 +14,26 @@
 - [x] Phase 1 pipeline (`services/cv/pipeline/`): smoothing, contact detection with reasons, phase segmentation, evidence quality, 2D metrics, contract-valid `cv_evidence.json` + annotated evidence frames.
 - [x] Demo hold map (`data/holds.demo.json`) authored from dwell-cluster analysis — **pending human confirmation** against `data/wall_dwell.png`.
 - [x] Local analysis worker (`services/cv/worker/`, FastAPI) implementing `analysis-job.schema.json`: jobs, dev uploads, progress stages, media serving, result with review (GPT via `REVIEW_URL` or labeled stub). Smoke-tested end to end; path-traversal hardened. Web connects via `ANALYSIS_PIPELINE_URL=http://127.0.0.1:8787`.
+- [x] **Pivot (Jul 18): single-attempt chess.com-style analysis timeline is the demo** — no failed clip is obtainable, so BetaDiff is deferred; the pipeline now produces per-phase evidence rich enough for a phase-by-phase review timeline, and GPT (or the labeled stub) writes the annotations.
+- [x] Phase tuning (`pipeline/contacts.py`, `phases.py`): regrab merge (same limb+hold within 700 ms, count kept as data), micro-phase merge (foot-shuffle + A→B→A bounces), all deterministic.
+- [x] Top-out truncation (`pipeline/topout.py`): finish-hold rule, else topmost-hand-hold descent rule; descent is no longer analyzed, with a timestamped limitation. H8 marked `role:"finish"` (pending hold-map confirmation).
+- [x] Per-phase metrics: DUR, REGRABS, PAUSE, HIPDRIFT, SWAY — each with formula in its description.
+- [x] Timeline flags (`pipeline/timeline.py`): `regrab | long_dwell | quick_execution | high_sway | low_visibility | crux_candidate`, fixed thresholds, evidence quality + reasons, plus a top-3 `key_moments` ranking. All additive within frozen contract v0.1.0 (phase objects are free-form).
+- [x] Evidence frames per flagged moment; `run.py --self-check` determinism gate (two runs byte-identical). Pipeline version `cv-0.2.0`.
+- [x] Worker stub review now emits deterministic `timeline_marks` from the flags and anchors `first_divergence` on the top key moment — demo is presentable with zero API keys; partner connects `REVIEW_URL`/OpenAI key and GPT annotations swap in over the same data.
+- [x] **Review reel** (`pipeline/render_review.py`): chess.com-style MP4 rendered strictly from `cv_evidence.json` + the normalized clip — hold polygons with active-contact highlighting, per-phase pose sample, timeline bar (progress fill, phase ticks, flag pins with fixed glyph/color per kind, ranked key-moment pins, playhead, contact-state line), mechanical banner cards with the flag's evidence frame inset, top-out freeze quoting the limitation, optional intro card. Byte-identical across runs; shared drawing helpers extracted to `pipeline/draw.py` without changing evidence-frame output.
+- [x] `evidence_hash` (sha256 of canonical JSON) stamped into the document; worker re-stamps after rewriting frame URLs. UTF-8 read fix in `io.py` (route name was mojibake on Windows, and Windows/Linux runs would have differed).
+- [x] Negative-examples pack (`pipeline/negatives.py`): every downgraded/abstained moment + documented dataset gaps, for the GPT reviewer's abstain behavior.
+- [x] `demo.ps1` — one command reproduces pipeline (self-checked) + negatives + reel.
+- [x] Worker `GET /v1/analysis/jobs/{id}/review-reel.mp4` (lazy render + cache) — **proposed** contract addition, pending partner sign-off.
+- [x] `infra/` scaffolding code-complete (Modal app, R2 presign + CORS, Supabase schema, runbook) — **not deployed**; deploy is the Jul 20 task.
 
 **Blocked / pending**
 
-- [ ] **Failed-attempt clip** — the biggest gap. Same boulder, same tripod position. Until then the failed slot carries real-but-duplicate or placeholder data, clearly labeled in `limitations`.
-- [ ] Phase 2 BetaDiff (divergence detection) — next build item.
-- [ ] Phase tuning: 18 phases is fragmented (foot shuffles) and the post-top-out descent is still analyzed.
+- [ ] **Failed-attempt clip** — still the gap for BetaDiff. The failed slot carries duplicate data, clearly labeled in `limitations`. Timeline data shape is per-attempt, so a failed attempt slots in later and divergence becomes "compare two timelines".
+- [ ] Phase 2 BetaDiff — deferred until a real failed clip exists.
 - [ ] Jul 20 infra: R2, Modal deploy, Supabase job store, retention/deletion (local worker stands in meanwhile).
-- [ ] Shared decisions with partner: hold map confirmation, contact `status` vocabulary (`confirmed/ambiguous` vs `candidate/uncertain`), product sentence, demo divergence definition.
+- [ ] Shared decisions with partner: demo pivot sign-off (single-attempt timeline as hero flow), `timeline_marks` item shape for v0.2.0 (`{time_ms, phase_id, kind, text, metric_ids, evidence_quality}`), hold map confirmation incl. H8 as finish, contact `status` vocabulary.
 
 ---
 

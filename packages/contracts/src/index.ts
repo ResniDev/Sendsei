@@ -35,6 +35,47 @@ export interface LandmarkFrame {
   points: Record<string, Point>;
 }
 
+/** A limb/hold pair gained or lost at a phase boundary. */
+export interface LimbHold {
+  limb: Limb;
+  hold_id: string;
+}
+
+export type FlagKind =
+  | "regrab"
+  | "long_dwell"
+  | "quick_execution"
+  | "high_sway"
+  | "low_visibility"
+  | "crux_candidate";
+
+/**
+ * One observable event produced by a fixed pipeline rule. `formula` carries the
+ * literal rule that fired — surface it verbatim rather than paraphrasing, so a
+ * measurement can never be mistaken for an interpretation.
+ */
+export interface PhaseFlag {
+  kind: FlagKind;
+  phase_id: string;
+  window: { start_ms: number; end_ms: number };
+  limbs: Limb[];
+  hold_ids: string[];
+  landmark_ids: number[];
+  metric_ids: string[];
+  formula: string;
+  evidence_quality: EvidenceQuality;
+  quality_reasons: string[];
+}
+
+/** Top-ranked flags, ordered by fixed flag-kind priority. A mechanical ranking. */
+export interface KeyMoment {
+  rank: number;
+  phase_id: string;
+  kind: FlagKind;
+  time_ms: number;
+  formula: string;
+}
+
 export interface Phase {
   phase_id: string;
   label: string;
@@ -45,12 +86,19 @@ export interface Phase {
   metrics: Metric[];
   evidence_quality: EvidenceQuality;
   low_quality_reasons: string[];
+  // Optional: emitted by cv-0.2.0+, absent from the 0.1.0 sample fixture.
+  established?: LimbHold[];
+  released?: LimbHold[];
+  flags?: PhaseFlag[];
 }
 
 export interface Attempt {
   video_url: string;
   duration_ms: number;
   phases: Phase[];
+  key_moments?: KeyMoment[];
+  /** Present only when analysis stopped before the clip ended (e.g. top-out). */
+  analysis_end_ms?: number;
 }
 
 export interface DivergenceCandidate {
@@ -84,6 +132,8 @@ export interface CvEvidence {
   divergence_candidates: DivergenceCandidate[];
   evidence_frames: EvidenceFrame[];
   limitations: string[];
+  /** sha256 of the document's canonical JSON, this field excluded. */
+  evidence_hash?: string;
 }
 
 export interface TimelineMark {
