@@ -9,10 +9,18 @@ import styles from "./job-review-loader.module.css";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; evidence: CvEvidence; review: Review }
+  | { status: "ready"; evidence: CvEvidence; review: Review; reviewMeta?: ReviewMeta }
   | { status: "error"; message: string };
 
-function unwrapOutput(value: unknown): GroundedReviewOutput | null {
+interface ReviewMeta {
+  provider?: string;
+  model?: string;
+  usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number };
+}
+
+type ReviewBundle = GroundedReviewOutput & ReviewMeta;
+
+function unwrapOutput(value: unknown): ReviewBundle | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   const candidate = record.grounded_review && typeof record.grounded_review === "object"
@@ -20,7 +28,7 @@ function unwrapOutput(value: unknown): GroundedReviewOutput | null {
     : record.result && typeof record.result === "object"
       ? record.result
       : record;
-  return candidate as unknown as GroundedReviewOutput;
+  return candidate as unknown as ReviewBundle;
 }
 
 export function JobReviewLoader({ jobId }: { jobId: string }) {
@@ -40,7 +48,12 @@ export function JobReviewLoader({ jobId }: { jobId: string }) {
         if (!output) throw new Error("The analysis result is empty.");
         const validation = validateGroundedReviewOutput(output);
         if (!validation.valid) throw new Error("The analysis result failed evidence validation and was not shown.");
-        setState({ status: "ready", evidence: output.evidence, review: output.review });
+        setState({
+          status: "ready",
+          evidence: output.evidence,
+          review: output.review,
+          reviewMeta: { provider: output.provider, model: output.model, usage: output.usage },
+        });
       } catch (error) {
         if (controller.signal.aborted) return;
         setState({ status: "error", message: error instanceof Error ? error.message : "The review could not be loaded." });
@@ -49,7 +62,7 @@ export function JobReviewLoader({ jobId }: { jobId: string }) {
     return () => controller.abort();
   }, [jobId]);
 
-  if (state.status === "ready") return <ReviewExperience evidence={state.evidence} review={state.review} />;
+  if (state.status === "ready") return <ReviewExperience evidence={state.evidence} review={state.review} reviewMeta={state.reviewMeta} />;
   return (
     <section className={styles.stateCard} aria-live="polite">
       {state.status === "loading" ? (

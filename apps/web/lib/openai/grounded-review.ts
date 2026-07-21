@@ -12,6 +12,9 @@ Never claim measured force, strength, fatigue, injury risk, 3D depth, definitive
 Identify the earliest defensible divergence, not the most dramatic later failure.
 Return exactly one concise coaching cue and one safe drill. If the relevant evidence is insufficient, say so explicitly and avoid a causal conclusion.
 All phase_id, frame_id, and metric_id values must exactly match the supplied JSON.
+When the evidence has no reference attempt, first_divergence.reference_frame_id must be null.
+Create one chronological timeline mark for every failed-attempt phase. Use each mark to synthesize that phase's contacts, established or released holds, flags, evidence quality, and relevant metrics without inventing measurements.
+Across the summary and timeline marks, cover the full observed hold sequence, every deterministic flag, every key moment, and every relevant metric. Prefer concise synthesis over repeating raw JSON, and keep uncited or low-quality signals qualified.
 Return the exact contract_version from the supplied evidence document.`;
 
 export const REVIEW_PROVIDER_TIMEOUT_MS = 120_000;
@@ -131,6 +134,36 @@ function validateReviewText(text: string | null, evidence: CvEvidence): Review {
   if (!references.valid) {
     throw new GroundedReviewError("The model review cited evidence that does not exist.", "invalid_model_output", false, references.errors);
   }
+  if (evidence.contract_version === "0.2.0") {
+    const failedPhases = evidence.attempts.failed.phases;
+    const markedPhases = new Set(review.timeline_marks.map((mark) => mark.phase_id));
+    const citedMetrics = new Set([
+      ...review.first_divergence.metric_ids,
+      ...review.timeline_marks.flatMap((mark) => mark.metric_ids),
+    ]);
+    const allMetricIds = failedPhases.flatMap((phase) => phase.metrics.map((metric) => metric.id));
+    const flaggedMetricIds = failedPhases.flatMap((phase) =>
+      (phase.flags ?? []).flatMap((flag) => flag.metric_ids),
+    );
+    const missingPhases = failedPhases.filter((phase) => !markedPhases.has(phase.phase_id));
+    const missingFlagMetrics = flaggedMetricIds.filter((metricId) => !citedMetrics.has(metricId));
+    const coverage = allMetricIds.length
+      ? allMetricIds.filter((metricId) => citedMetrics.has(metricId)).length / allMetricIds.length
+      : 1;
+    const coverageErrors = [
+      ...(missingPhases.length ? [`timeline_marks must cover phases: ${missingPhases.map((phase) => phase.phase_id).join(", ")}`] : []),
+      ...(missingFlagMetrics.length ? [`timeline_marks must cite flagged metrics: ${[...new Set(missingFlagMetrics)].join(", ")}`] : []),
+      ...(coverage < 0.6 ? [`metric citation coverage ${Math.round(coverage * 100)}% is below 60%`] : []),
+    ];
+    if (coverageErrors.length) {
+      throw new GroundedReviewError(
+        "The model review did not cover enough of the collected CV evidence.",
+        "invalid_model_output",
+        true,
+        coverageErrors,
+      );
+    }
+  }
   const bundleValidation = validateGroundedReviewOutput({
     contract_version: evidence.contract_version,
     job_id: "review-request",
@@ -199,7 +232,7 @@ async function createDeepSeekReview(
   config: Extract<ReviewRuntimeConfig, { provider: "deepseek" }>,
 ): Promise<GroundedReviewResult> {
   if (!config.apiKey) throw new GroundedReviewError("The DeepSeek review service is not configured yet.", "review_not_configured", false);
-  const schemaPrompt = `${SYSTEM_INSTRUCTIONS}\n\nReturn one JSON object and no prose. It must match this JSON Schema: ${JSON.stringify(reviewOutputSchema)}\nDeepSeek receives structured CV evidence only. Do not claim to have visually inspected image URLs.`;
+  const schemaPrompt = `${SYSTEM_INSTRUCTIONS}\n\nReturn one JSON object and no prose. It must match this JSON Schema: ${JSON.stringify(reviewOutputSchema)}\nfirst_divergence is required and must contain a real failed phase/frame from the evidence. If evidence is thin, choose the earliest defensible phase and lower evidence_quality. DeepSeek receives structured CV evidence only. Do not claim to have visually inspected image URLs.`;
   let response: Response;
   try {
     response = await fetch("https://api.deepseek.com/chat/completions", {
@@ -252,7 +285,20 @@ export async function createGroundedReview(evidence: CvEvidence, userIdentifier:
       : "The review provider is not configured.";
     throw new GroundedReviewError(message, "review_not_configured", false);
   }
-  return config.provider === "openai"
+  const runOnce = () => config.provider === "openai"
     ? createOpenAIReview(evidence, userIdentifier, config)
     : createDeepSeekReview(evidence, userIdentifier, config);
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await runOnce();
+    } catch (error) {
+      lastError = error;
+      const canRetry = error instanceof GroundedReviewError
+        && (error.code === "invalid_model_output" || (error.code === "review_failed" && error.retryable));
+      if (!canRetry || attempt === 2) throw error;
+    }
+  }
+  throw lastError;
 }

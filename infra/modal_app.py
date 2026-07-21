@@ -445,7 +445,19 @@ def run_analysis(task: dict[str, Any]) -> dict[str, Any]:
             review = review_response.get("review")
             if not isinstance(review, dict):
                 raise RuntimeError("review service returned no grounded review")
-            result = {"contract_version": CONTRACT_VERSION, "job_id": job_id, "generated_at": _now(), "evidence": evidence, "review": review}
+            attribution = {
+                key: review_response[key]
+                for key in ("provider", "model", "response_id", "usage")
+                if review_response.get(key) is not None
+            }
+            result = {
+                "contract_version": CONTRACT_VERSION,
+                "job_id": job_id,
+                "generated_at": _now(),
+                "evidence": evidence,
+                "review": review,
+                **attribution,
+            }
             result_key = f"{prefix}/result.json"
             _write_json(s3, result_key, result)
             worker_result = {"evidence_key": result_key, "normalized_video_keys": normalized_keys, "frame_prefix": f"{prefix}/frames", "evidence_hash": evidence["evidence_hash"], "pipeline_version": adapter.PIPELINE_VERSION}

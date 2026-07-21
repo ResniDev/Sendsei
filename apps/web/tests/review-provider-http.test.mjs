@@ -10,6 +10,7 @@ import {
 
 const evidence = JSON.parse(await readFile(new URL("../../../packages/fixtures/sample/cv_evidence.json", import.meta.url), "utf8"));
 const review = JSON.parse(await readFile(new URL("../../../packages/fixtures/sample/review.json", import.meta.url), "utf8"));
+const liveBundle = JSON.parse(await readFile(new URL("../../../packages/fixtures/sample/live-analysis.json", import.meta.url), "utf8"));
 const originalFetch = globalThis.fetch;
 const originalEnvironment = {
   REVIEW_PROVIDER: process.env.REVIEW_PROVIDER,
@@ -129,4 +130,26 @@ test("rejects a review that changes the evidence contract version", async () => 
     createGroundedReview(evidence, "job-private-id"),
     (error) => error instanceof GroundedReviewError && error.code === "invalid_model_output",
   );
+});
+
+test("retries and rejects a v0.2 review that leaves phases and metrics unexplained", async () => {
+  process.env.REVIEW_PROVIDER = "deepseek";
+  process.env.DEEPSEEK_API_KEY = "deepseek-test-secret";
+  const undercovered = {
+    ...liveBundle.review,
+    timeline_marks: liveBundle.review.timeline_marks.slice(0, 1),
+  };
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return jsonResponse({
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(undercovered) } }],
+    });
+  };
+
+  await assert.rejects(
+    createGroundedReview(liveBundle.evidence, "job-private-id"),
+    (error) => error instanceof GroundedReviewError && error.code === "invalid_model_output",
+  );
+  assert.equal(calls, 3);
 });
