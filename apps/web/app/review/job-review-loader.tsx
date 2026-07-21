@@ -4,27 +4,13 @@ import type { CvEvidence, GroundedReviewOutput, Review } from "@sendsei/contract
 import { validateGroundedReviewOutput } from "@sendsei/contracts";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ReviewExperience, type ReviewStatus } from "./review-experience";
+import { ReviewExperience } from "./review-experience";
 import styles from "./job-review-loader.module.css";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; evidence: CvEvidence; review: Review; reviewStatus: ReviewStatus | null }
+  | { status: "ready"; evidence: CvEvidence; review: Review }
   | { status: "error"; message: string };
-
-/** Sits alongside the contract payload; the worker reports whether the
- *  grounded reviewer actually answered, so the UI can say when it did not. */
-function readReviewStatus(value: unknown): ReviewStatus | null {
-  if (!value || typeof value !== "object") return null;
-  const raw = (value as Record<string, unknown>).review_status;
-  if (!raw || typeof raw !== "object") return null;
-  const record = raw as Record<string, unknown>;
-  return {
-    source: typeof record.source === "string" ? record.source : undefined,
-    error: typeof record.error === "string" ? record.error : null,
-    model: typeof record.model === "string" ? record.model : null,
-  };
-}
 
 function unwrapOutput(value: unknown): GroundedReviewOutput | null {
   if (!value || typeof value !== "object") return null;
@@ -50,17 +36,11 @@ export function JobReviewLoader({ jobId }: { jobId: string }) {
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("The completed review could not be loaded.");
-        const payload = await response.json();
-        const output = unwrapOutput(payload);
+        const output = unwrapOutput(await response.json());
         if (!output) throw new Error("The analysis result is empty.");
         const validation = validateGroundedReviewOutput(output);
         if (!validation.valid) throw new Error("The analysis result failed evidence validation and was not shown.");
-        setState({
-          status: "ready",
-          evidence: output.evidence,
-          review: output.review,
-          reviewStatus: readReviewStatus(payload),
-        });
+        setState({ status: "ready", evidence: output.evidence, review: output.review });
       } catch (error) {
         if (controller.signal.aborted) return;
         setState({ status: "error", message: error instanceof Error ? error.message : "The review could not be loaded." });
@@ -69,17 +49,7 @@ export function JobReviewLoader({ jobId }: { jobId: string }) {
     return () => controller.abort();
   }, [jobId]);
 
-  if (state.status === "ready") {
-    return (
-      <ReviewExperience
-        evidence={state.evidence}
-        review={state.review}
-        jobId={jobId}
-        source="job"
-        reviewStatus={state.reviewStatus}
-      />
-    );
-  }
+  if (state.status === "ready") return <ReviewExperience evidence={state.evidence} review={state.review} />;
   return (
     <section className={styles.stateCard} aria-live="polite">
       {state.status === "loading" ? (

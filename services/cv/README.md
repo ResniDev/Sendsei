@@ -98,7 +98,8 @@ Endpoints: `POST /v1/analysis/jobs`, `PUT /v1/analysis/uploads/{asset}`,
 `GET .../review-reel.mp4` (lazily rendered + cached; **proposed** addition to
 the analysis-job contract, pending partner sign-off). Optional env:
 `ANALYSIS_PIPELINE_TOKEN` (bearer auth), `REVIEW_URL` (web /api/reviews for the
-GPT-grounded review; a labeled deterministic stub is used when unset),
+model-grounded review), `REVIEW_SERVICE_TOKEN` (matching internal bearer token;
+a labeled deterministic stub is used when either review setting is unset),
 `HOLDS_PATH`, `WORKER_PUBLIC_URL`.
 
 ## Contract

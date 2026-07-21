@@ -506,21 +506,21 @@ export function ScrollHero() {
       ref={heroRef}
       aria-labelledby="home-hero-title"
       style={{
-        "--wall-gray-opacity": 1,
-        "--wall-gray-head": "100%",
-        "--wall-gray-mid": "120%",
-        "--wall-gray-tail": "140%",
-        "--wall-scale": 1.022,
+        "--wall-gray-opacity": 0,
+        "--wall-gray-head": "-20%",
+        "--wall-gray-mid": "0%",
+        "--wall-gray-tail": "20%",
+        "--wall-scale": 1,
         "--copy-detail-opacity": 1,
         "--route-label-opacity": 0,
-        "--logo-lock-opacity": 1,
-        "--hold-layer-opacity": 0,
+        "--logo-lock-opacity": 0,
+        "--hold-layer-opacity": 1,
         "--route-gray": 0,
-        "--route-highlight": 1,
-        "--analysis-glow-opacity": 1,
+        "--route-highlight": 0,
+        "--analysis-glow-opacity": 0,
         "--analysis-scan-opacity": 0,
-        "--analysis-scan-y": "109svh",
-        "--progress": 1,
+        "--analysis-scan-y": "-9svh",
+        "--progress": 0,
       } as HeroStyle}
     >
       <div className={styles.sticky} ref={stickyRef}>

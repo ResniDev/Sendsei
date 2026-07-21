@@ -1,52 +1,64 @@
-# infra — R2 + Modal + Supabase (Gabo)
+# Infrastructure — R2 + Modal CV worker
 
-Production path for the analysis worker. **Status: code-complete scaffolding,
-NOT deployed** — accounts/credentials are the Jul 20 task; the local worker
-(`services/cv/worker/`) stands in until then and stays as the offline fallback.
+The public product remains Next/Vercel. Modal exposes a private
+`/v1/analysis` BFF for Vercel server routes and runs Gabo’s FFmpeg + MediaPipe
+pipeline. The browser only receives a short-lived signed PUT URL; video bytes
+never pass through Vercel or Modal.
 
-## Architecture (from SENDSEI_TECH_STACK / GABO_PLAN)
+## Production path
 
-1. Browser asks the web app for an upload slot → web calls `r2_presign.py`
-   logic → browser `PUT`s the video **directly to R2** (presigned, ~5 min
-   expiry, UUID key, exact content type). No video ever transits Vercel.
-2. Web `HEAD`-validates size/type in R2, creates a job row in Supabase, and
-   invokes the Modal worker with **object keys, never video bytes**.
-3. `modal_app.py` runs the same `services/cv` pipeline (FFmpeg + MediaPipe in
-   one image), writes evidence + frames + review reel back to R2, updates the
-   job row. Web polls the job row.
-4. Deletion: immediate Delete Attempt endpoint + R2 lifecycle rules —
-   source 24–48 h, derivatives 7 days, consented demo pair kept separately.
+1. An authenticated Vercel API route creates a job through Modal.
+2. Modal persists `analysis/<job>/job.json` in private R2 and returns exact-key
+   upload URLs for the failed clip, plus a reference clip in comparison mode.
+3. The phone uploads directly to private R2. Vercel forwards receipts to
+   Modal, which HEAD-verifies type, size, and ETag before starting CV.
+4. Modal stores normalized clips, evidence frames, `cv_evidence.json`, and
+   `result.json` below `derived/<job>/`, then calls Vercel’s private
+   `/api/reviews` endpoint. That endpoint owns the DeepSeek API key.
+5. Vercel proxies status, result, frame, and video requests after verifying the
+   logged-in job owner. Modal still requires its server-to-server bearer token
+   on every `/v1` metadata and media endpoint.
 
-## Files
+`modal_app.py` implements this BFF and the worker. `r2_presign.py` supplies
+the same exact-key signing rules for deployment checks. `r2_cors.json` is the
+browser CORS policy for the production origin; update it if the production
+domain changes before applying it to R2.
 
-- `modal_app.py` — Modal app: one image (FFmpeg + MediaPipe + pipeline),
-  `run_analysis(job_id, keys)` entrypoint. Deploy: `modal deploy modal_app.py`.
-- `r2_presign.py` — presigned PUT/GET + post-upload HEAD validation (S3 API).
-- `r2_cors.json` — bucket CORS, restricted to the exact deployed origin
-  (replace the placeholder before applying).
-- `supabase_schema.sql` — `routes`, `attempts`, `analyses`, `consents`,
-  `analysis_jobs`. Analyses stored as JSON documents — no per-frame rows.
+## Deploy
 
-## Deploy checklist (Jul 20)
+Create a private R2 bucket and an R2 API token scoped to read/write that bucket.
+Then create the Modal secret (replace values, never commit them):
 
-- [ ] Create R2 bucket (private), apply `r2_cors.json` with the real origin.
-- [ ] Create R2 API token (object read/write, this bucket only); set secrets.
-- [ ] `modal secret create sendsei-r2 R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... R2_BUCKET=...`
-- [ ] `modal deploy infra/modal_app.py` — **pin the FFmpeg build** in the image
-      (x264 output is only byte-stable per build; record the exact version for
-      the Jul 21 reproducibility freeze).
-- [ ] Run `supabase_schema.sql` in the Supabase SQL editor; service-role key
-      only on the server (web API routes), never in the browser.
-- [ ] Lifecycle rules: uploads/ 48 h, derived/ 7 days; demo/ excluded.
-- [ ] Limits enforced web-side: 45 s, 100 MB, one active job per session.
-- [ ] End-to-end: clean browser + mobile network; cached demo must survive
-      Modal/R2/OpenAI being down (local worker + committed fixtures).
+```powershell
+modal secret create sendsei-cv-production `
+  R2_ACCOUNT_ID=... `
+  R2_ACCESS_KEY_ID=... `
+  R2_SECRET_ACCESS_KEY=... `
+  R2_BUCKET=sendsei-analysis `
+  ANALYSIS_PIPELINE_TOKEN=<random-32+-byte-secret> `
+  REVIEW_SERVICE_TOKEN=<same-secret-as-vercel> `
+  REVIEW_SERVICE_URL=https://sendsei.vercel.app/api/reviews `
+  WEB_APP_ORIGIN=https://sendsei.vercel.app
 
-## Secrets inventory
+modal deploy infra/modal_app.py
+```
 
-| Secret | Where it lives | Never in |
-|---|---|---|
-| R2 access key/secret | Modal secret + Vercel env | browser, repo |
-| Supabase service-role key | Vercel env (server only) | browser, repo |
-| OpenAI key | Vercel env (partner) | worker, repo |
-| `ANALYSIS_PIPELINE_TOKEN` | Vercel env + Modal secret | browser |
+Set the same `ANALYSIS_PIPELINE_TOKEN` in Vercel (server-only) as
+`ANALYSIS_PIPELINE_TOKEN`. Set `ANALYSIS_PIPELINE_URL` to the deployed Modal
+`analysis_bff` URL. Set `REVIEW_SERVICE_TOKEN`, `REVIEW_PROVIDER=deepseek`,
+and `DEEPSEEK_API_KEY` only in Vercel. Do not put any of these in a
+`NEXT_PUBLIC_` variable.
+
+After deployment, record `modal run infra/modal_app.py::ffmpeg_version` and
+configure R2 lifecycle deletion for `analysis/` sources after 48 hours and
+`derived/` artifacts after 7 days (with any retained-demo prefix excluded).
+
+## Secret inventory
+
+| Secret | Location |
+| --- | --- |
+| R2 account ID and scoped API credentials | Modal secret only |
+| `ANALYSIS_PIPELINE_TOKEN` | Vercel server env + Modal secret |
+| `REVIEW_SERVICE_TOKEN` | Vercel server env + Modal secret |
+| `DEEPSEEK_API_KEY` | Vercel server env only |
+| `REVIEW_SERVICE_URL`, `WEB_APP_ORIGIN` | Modal secret |

@@ -1,0 +1,1 @@
+-- Sendsei does not seed production ownership or quota records.
