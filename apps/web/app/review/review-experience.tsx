@@ -158,12 +158,6 @@ function ReviewStage({
   );
 }
 
-interface ReviewMeta {
-  provider?: string;
-  model?: string;
-  usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number };
-}
-
 interface MediaOverrides {
   routeName?: string;
   videos?: Partial<Record<AttemptKind, string>>;
@@ -173,12 +167,10 @@ interface MediaOverrides {
 export function ReviewExperience({
   evidence,
   review,
-  reviewMeta,
   mediaOverrides,
 }: {
   evidence: CvEvidence;
   review: Review;
-  reviewMeta?: ReviewMeta;
   mediaOverrides?: MediaOverrides;
 }) {
   const sourceDuration = evidence.attempts.failed.duration_ms;
@@ -287,7 +279,6 @@ export function ReviewExperience({
   const coveragePercent = allMetrics.length
     ? Math.round(allMetrics.filter((metric) => citedMetricIds.has(metric.id)).length / allMetrics.length * 100)
     : 100;
-  const engineName = reviewMeta?.model?.replaceAll("-", " ") ?? "DeepSeek V4 Flash";
   const displayRouteName = mediaOverrides?.routeName ?? evidence.route.name;
   const observedHoldSequence = Array.from(new Set(
     evidence.attempts.failed.phases.flatMap((phase) => phase.contacts.map((contact) => contact.hold_id)),
@@ -296,7 +287,7 @@ export function ReviewExperience({
   return (
     <div className="review-shell shell">
       <header className="review-heading engine-heading">
-        <div><p className="eyebrow">Sendsei AI game review</p><h1>{displayRouteName}</h1><p className="review-subtitle">Real video · Gabo CV {evidence.pipeline_version} · grounded by {engineName}</p></div>
+        <div><p className="eyebrow">Sendsei AI game review</p><h1>{displayRouteName}</h1><p className="review-subtitle">Real video · Gabo CV {evidence.pipeline_version} · evidence-grounded analysis</p></div>
         <div className="review-status"><span className="quality-dot" /> Evidence quality <strong>{review.first_divergence.evidence_quality}</strong></div>
       </header>
       <section className="engine-stats" aria-label="Analysis coverage">
@@ -324,7 +315,7 @@ export function ReviewExperience({
         </div>
       <section className="move-review" aria-label="Move-by-move analysis">
         <div className="move-review-heading">
-          <div><p className="eyebrow">AI analysis engine</p><h2>{engineName}</h2></div>
+          <div><p className="eyebrow">AI analysis engine</p><h2>Analysis</h2></div>
           <p>Grounded in all {allMetrics.length} measurements across {evidence.attempts.failed.phases.length} phases. Symbols classify evidence—not difficulty or send probability.</p>
         </div>
         <div className="evaluation-track" aria-hidden="true">
@@ -380,7 +371,7 @@ export function ReviewExperience({
       {qualityReason && <div className="evidence-warning"><strong>Evidence note</strong><span>{qualityReason}</span></div>}
 
       <section className="evidence-gallery" aria-label="Selected evidence frames">
-        <div className="evidence-gallery-heading"><div><p className="eyebrow">Evidence filmstrip</p><h2>Eight frames behind the engine call.</h2></div><p>Select a frame to seek the analyzed video. These stills are selected by Gabo CV, not by DeepSeek.</p></div>
+        <div className="evidence-gallery-heading"><div><p className="eyebrow">Evidence filmstrip</p><h2>Eight frames behind the engine call.</h2></div><p>Select a frame to seek the analyzed video. These stills are selected by the deterministic CV pipeline.</p></div>
         <div className="evidence-frame-strip">
           {evidence.evidence_frames.filter((frame) => frame.attempt === "failed").map((frame) => (
             <button key={frame.frame_id} type="button" onClick={() => { setPlaying(false); seek(frame.time_ms); }} className={failedPhase.phase_id === frame.phase_id ? "active" : ""}>
