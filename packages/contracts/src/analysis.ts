@@ -3,6 +3,17 @@ import type { AnalysisMode, AttemptKind, CvEvidence, Review } from "./index";
 export const ANALYSIS_JOB_CONTRACT_VERSION = "0.2.0" as const;
 export const LEGACY_ANALYSIS_JOB_CONTRACT_VERSION = "0.1.0" as const;
 export type AnalysisJobContractVersion = typeof ANALYSIS_JOB_CONTRACT_VERSION | typeof LEGACY_ANALYSIS_JOB_CONTRACT_VERSION;
+export const MAX_SOURCE_VIDEO_DURATION_MS = 5 * 60 * 1000;
+export const MAX_ANALYSIS_WINDOW_DURATION_MS = 90 * 1000;
+export const MIN_ANALYSIS_WINDOW_DURATION_MS = 2 * 1000;
+export const MAX_SOURCE_VIDEO_SIZE_BYTES = 500 * 1024 * 1024;
+
+export interface AnalysisWindow {
+  /** Source-relative inclusive start of the attempt selected by the climber. */
+  start_ms: number;
+  /** Source-relative exclusive end. Gabo's normalized CV timeline starts at zero here. */
+  end_ms: number;
+}
 
 export interface RouteColorSelection {
   space: "oklab";
@@ -71,6 +82,7 @@ export interface CaptureMetadata {
     mime_type: string;
     size_bytes: number;
   };
+  analysis_window?: AnalysisWindow;
 }
 
 /** Advisory measurements produced on-device before upload. The worker must revalidate the video. */
@@ -500,14 +512,34 @@ function validateCapture(value: unknown, path: string, errors: ErrorList): void 
       errors.push(`${path}.video.last_modified_ms must be a non-negative integer`);
     }
     positiveNumberAt(video.duration_ms, `${path}.video.duration_ms`, errors, true);
-    if (typeof video.duration_ms === "number" && video.duration_ms > 45_000) errors.push(`${path}.video.duration_ms must not exceed 45000`);
+    if (typeof video.duration_ms === "number" && video.duration_ms > MAX_SOURCE_VIDEO_DURATION_MS) errors.push(`${path}.video.duration_ms must not exceed ${MAX_SOURCE_VIDEO_DURATION_MS}`);
     positiveNumberAt(video.width_px, `${path}.video.width_px`, errors, true);
     positiveNumberAt(video.height_px, `${path}.video.height_px`, errors, true);
     enumAt(video.rotation_degrees, [0, 90, 180, 270], `${path}.video.rotation_degrees`, errors);
     if (video.frame_rate !== undefined) positiveNumberAt(video.frame_rate, `${path}.video.frame_rate`, errors);
     stringAt(video.mime_type, `${path}.video.mime_type`, errors);
     positiveNumberAt(video.size_bytes, `${path}.video.size_bytes`, errors, true);
-    if (typeof video.size_bytes === "number" && video.size_bytes > 104_857_600) errors.push(`${path}.video.size_bytes must not exceed 104857600`);
+    if (typeof video.size_bytes === "number" && video.size_bytes > MAX_SOURCE_VIDEO_SIZE_BYTES) errors.push(`${path}.video.size_bytes must not exceed ${MAX_SOURCE_VIDEO_SIZE_BYTES}`);
+  }
+
+  if (capture.analysis_window === undefined) {
+    if (video && typeof video.duration_ms === "number" && video.duration_ms > MAX_ANALYSIS_WINDOW_DURATION_MS) {
+      errors.push(`${path}.analysis_window is required when the source exceeds ${MAX_ANALYSIS_WINDOW_DURATION_MS} ms`);
+    }
+    return;
+  }
+  const analysisWindow = objectAt(capture.analysis_window, `${path}.analysis_window`, errors);
+  if (analysisWindow) {
+    nonNegativeNumberAt(analysisWindow.start_ms, `${path}.analysis_window.start_ms`, errors, true);
+    positiveNumberAt(analysisWindow.end_ms, `${path}.analysis_window.end_ms`, errors, true);
+    if (typeof analysisWindow.start_ms === "number" && typeof analysisWindow.end_ms === "number") {
+      const durationMs = analysisWindow.end_ms - analysisWindow.start_ms;
+      if (durationMs < MIN_ANALYSIS_WINDOW_DURATION_MS) errors.push(`${path}.analysis_window must be at least ${MIN_ANALYSIS_WINDOW_DURATION_MS} ms`);
+      if (durationMs > MAX_ANALYSIS_WINDOW_DURATION_MS) errors.push(`${path}.analysis_window must not exceed ${MAX_ANALYSIS_WINDOW_DURATION_MS} ms`);
+      if (video && typeof video.duration_ms === "number" && analysisWindow.end_ms > video.duration_ms) {
+        errors.push(`${path}.analysis_window.end_ms must not exceed the source duration`);
+      }
+    }
   }
 }
 

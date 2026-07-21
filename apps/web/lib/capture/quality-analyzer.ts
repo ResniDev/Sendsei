@@ -106,7 +106,11 @@ function seekVideo(video: HTMLVideoElement, time: number): Promise<void> {
   });
 }
 
-export async function analyzeVideoQuality(previewUrl: string, sampleCount = 6): Promise<CaptureQualityReport> {
+export async function analyzeVideoQuality(
+  previewUrl: string,
+  sampleCount = 6,
+  window?: { startMs: number; endMs: number },
+): Promise<CaptureQualityReport> {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -125,9 +129,14 @@ export async function analyzeVideoQuality(previewUrl: string, sampleCount = 6): 
   if (!context) throw new Error("canvas unavailable");
 
   const frames: FrameMeasurements[] = [];
+  const sourceDurationMs = Math.round(video.duration * 1000);
+  const startMs = Math.min(sourceDurationMs, Math.max(0, Math.round(window?.startMs ?? 0)));
+  const endMs = Math.min(sourceDurationMs, Math.max(startMs, Math.round(window?.endMs ?? sourceDurationMs)));
+  const selectedDurationMs = endMs - startMs;
+  if (selectedDurationMs <= 0) throw new Error("analysis window is empty");
   for (let index = 0; index < sampleCount; index += 1) {
     const position = sampleCount === 1 ? 0.5 : 0.08 + (index / (sampleCount - 1)) * 0.84;
-    await seekVideo(video, Math.min(video.duration - 0.01, Math.max(0, video.duration * position)));
+    await seekVideo(video, Math.min(video.duration - 0.01, Math.max(0, (startMs + selectedDurationMs * position) / 1000)));
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     frames.push(measureImageData(context.getImageData(0, 0, canvas.width, canvas.height)));
   }

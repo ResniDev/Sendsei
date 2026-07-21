@@ -1,99 +1,72 @@
 # Sendsei build status
 
-Updated: 2026-07-17 — color-locked adaptive biomechanics iteration
+Updated: 2026-07-21 — unified phone-first analysis path
 
-## Real capability now
+## Production path
 
-- [x] Run capture, analysis, upload, status, and real-video review from a phone browser.
-- [x] Analyze one attempt without requiring a successful reference, while retaining optional failed/reference comparison.
-- [x] Prioritize a pause, candidate hand/foot transition, or peak visible-motion moment in a single-attempt review.
-- [x] Upload and retain exactly one source video for standalone jobs rather than duplicating it as a reference.
-- [x] Validate clip type, size, duration, dimensions, duplicates, lighting, detail, and visible pixel motion before upload.
-- [x] Run bundled MediaPipe Pose Landmarker Lite on-device with explicit abstention when decoding, visibility, or runtime support is insufficient.
-- [x] Run an optional adaptive 3–9 fps live 2D pose overlay during camera setup, with measured inference latency and load shedding on constrained phones.
-- [x] Cache route sample frames and OKLab target-distance planes, debounce route sensitivity edits, and reuse one warm batch pose runtime between clips.
-- [x] Concentrate the bounded pose sample budget around measured motion transitions and keep long-clip contact windows cadence-aware.
-- [x] Persist compact pose evidence separately from job metadata with request hashes and idempotency-conflict protection.
-- [x] Upload both source videos to hosted R2 storage, verify expected bytes, and persist durable job state in D1.
-- [x] Retry temporary transfer failures and reconcile job status after phone backgrounding or reconnecting.
-- [x] Render uploaded videos with synchronized playback, evidence-only skeleton overlays, phases, limitations, one cue, and one drill.
-- [x] Calculate coarse image-plane elbow/knee angles, hip travel, wrist-span ratio, and torso lean.
-- [x] Calculate joint-angle ranges, torso-angle change, weighted projected body-center travel, candidate support span, signed balance margin, and a normalized gravity moment-arm proxy.
-- [x] Draw projected body center, candidate support span, and moment-arm overlays in the review player and expose phase-specific biomechanics metrics.
-- [x] Rank a projected support excursion as a standalone priority moment when the body-center proxy is visibly outside multiple stationary endpoint candidates.
-- [x] Keep visible hold silhouette classification separate from grip type; endpoint-only zones abstain, and grip type remains unknown without a real hold crop or user confirmation.
-- [x] Detect stationary visible wrist/foot endpoint zones as `candidate` or `ambiguous`; never label them confirmed contacts.
-- [x] Cluster nearby endpoint zones from both attempts into stable shared candidate-hold IDs.
-- [x] Compare candidate contact sequences only after at least one matching shared contact and surface the first differing candidate event.
-- [x] Detect perceptual route-color swatches on-device, vectorize stable color components, and require a user-confirmed route before new analysis jobs.
-- [x] Exclude off-color endpoint zones from contacts, support metrics, divergence evidence, and beta planning while allowing explicit neutral-volume exceptions.
-- [x] Build a deterministic 2D beta graph, prioritizing an observed successful-reference sequence and abstaining when visible pose scale is insufficient.
-- [x] Calibrate computed graph edges against visible limb segments, build observed edges only from same-limb transitions, and exclude failed-attempt edges from computed path search.
-- [x] Fall back to pose-shape or pixel-motion timing when shared contact evidence is not defensible.
-- [x] Deny expired video playback and opportunistically clean expired videos and private pose evidence when a job is accessed.
-- [x] Keep review references constrained to known phase, frame, hold, and metric IDs.
+- The Next/Vercel app owns capture, authentication, job orchestration, upload recovery, and the review UI.
+- `infra/modal_app.py` is the authoritative server analyzer. It runs Gabo's deterministic CV pipeline, including video normalization, MediaPipe pose extraction, contact/phase evidence, scoring proxies, selected evidence frames, and the v0.2 evidence contract.
+- Source clips are private in R2. Jobs and upload authorization state are durable; large clips use bounded 8 MiB multipart uploads.
+- The review BFF receives the structured CV evidence and selected evidence images, validates its JSON result, and rejects unknown phase, frame, hold, or metric references.
+- DeepSeek Flash is the configured default review provider. OpenAI remains a supported explicit provider, with `gpt-5.6-terra` as its default model when selected.
 
-## Important truth about the current analyzer
+The legacy `services/cv/worker/app.py` server is comparison-only and implements the older request surface. It remains useful for fixtures and review-reel development, but it is not a production `ANALYSIS_PIPELINE_URL`.
 
-The current analyzer is a functional phone-first prototype. Sparse video frames are decoded and analyzed in the browser before upload. The hosted path stores and verifies either one standalone attempt or an attempt/reference pair, then produces a deterministic review from the compact phone motion/pose evidence.
+## Working capability
 
-It does **not** yet run authoritative frame-by-frame CV over the uploaded source video. New jobs use user-confirmed color-segmented wall polygons, but wrist/foot proximity remains a candidate physical contact rather than proof of contact. Projected support, balance margin, moment arm, and beta edges are normalized 2D proxies—not force, torque, wall depth, grip quality, or proof of why a climber fell. The current three phases remain broad setup, movement, and settle windows.
+- [x] Record on a phone for up to five minutes or select an existing video.
+- [x] Restrict authoritative processing to an explicit attempt window of at most 90 seconds.
+- [x] Run adaptive browser pose feedback for framing and conservative attempt-end hints.
+- [x] Support standalone failed-attempt analysis and optional failed/reference comparison.
+- [x] Validate type, size, duration, dimensions, lighting, visible motion, route selection, and duplicate clips before upload.
+- [x] Stream small uploads and use expiring multipart upload sessions above 100 MiB.
+- [x] Normalize and sample uploaded video on the server, then run the Gabo CV pipeline.
+- [x] Persist evidence, frames, job progress, results, and private playback authorization.
+- [x] Produce deterministic phases, contact candidates, key moments, divergence candidates, 2D biomechanics proxies, and evidence hashes.
+- [x] Render a chess-style move list with ranked moments, balance changes, supporting frames, cue/drill output, and synchronized video overlays.
+- [x] Validate model output against the review schema and the exact IDs present in CV evidence.
+- [x] Recover upload/job status after reconnecting or backgrounding the phone.
 
-## Required next work — ordered
+## Accuracy boundary
 
-### Critical climbing intelligence
+This is a working advisory prototype, not a force plate or 3D wall model. Wrist/foot proximity is a candidate contact unless the evidence supports more. Center of mass, support span, balance margin, moment arm, joint angles, and route graph edges are normalized 2D image-plane proxies. They do not prove force, torque, wall depth, grip quality, injury risk, or why a climber fell. The review must abstain when visibility or evidence quality is insufficient.
 
-- [x] Extract sampled wall frames and connect route confirmation to each new upload.
-- [x] Let the user confirm, add, include, or exclude actual hold polygons and neutral exceptions.
-- [x] Match candidate hand/foot zones against the confirmed shared route map.
+## Remaining production work
+
+### Climbing intelligence
+
 - [ ] Let the user drag and reshape detected hold polygons.
 - [ ] Let the user correct ambiguous limb-to-hold contacts.
-- [ ] Segment phases from stable contact-state changes rather than three generic motion windows.
-- [ ] Align equivalent phases by shared hold IDs and compare timing/pose inside those phases.
-- [ ] Select the earliest defensible contact or body-shape divergence, with abstention under occlusion.
+- [ ] Calibrate contact/phase thresholds on consented real phone recordings.
+- [ ] Evaluate the earliest-divergence ranking against manually labeled attempts.
 
-### Authoritative media and pose pipeline
+### Mobile and real-time performance
 
-- [ ] Decode, rotate, normalize, and sample uploaded video on the server.
-- [ ] Run denser VIDEO-mode pose tracking and conservative temporal smoothing over uploaded clips.
-- [ ] Revalidate or replace phone evidence with reproducible server evidence and stable timestamps.
-- [ ] Generate selected evidence frames around contact transitions.
-- [ ] Test real iPhone HEVC/MOV and Android MP4 recordings on physical devices.
-- [ ] Move heavy browser inference off the main UI thread where supported.
+- [ ] Move all optional browser inference off the main UI thread where supported.
+- [ ] Add physical-device profiling for iPhone HEVC/MOV and representative Android MP4 recordings.
+- [ ] Measure capture-to-first-result latency and tune adaptive sampling per device/server load.
+- [ ] Consider progress streaming instead of polling after the server pipeline is stable.
 
-### Storage, privacy, and reliability
+### Privacy and reliability
 
-- [ ] Add a scheduled retention sweeper; access-time cleanup is active but is not a complete scheduler.
+- [ ] Add a scheduled retention sweeper; access-time cleanup alone is incomplete.
 - [ ] Add a visible “Delete my attempts” action and authenticated deletion endpoint.
-- [ ] Add job/session authorization beyond possession of an unguessable job ID.
-- [ ] Move large uploads to short-lived direct-to-storage signed URLs or document the hosted streaming boundary.
-- [ ] Add true chunked/resumable upload for large or interrupted phone transfers.
+- [ ] Add per-job/session authorization beyond possession of an unguessable job ID.
+- [ ] Add integration tests against a real R2 multipart upload and a deployed Modal staging endpoint.
 
-### Grounded review and demo
+### Review quality and launch
 
-- [ ] Wire the structured OpenAI review service into completed hosted jobs with deterministic fallback.
-- [ ] Configure hosted OpenAI credentials and run hallucination/abstention evals.
-- [ ] Select the consented failed/reference hero pair and manually verify its first divergence.
-- [ ] Replace sample holds and synthetic review content with the consented demo route.
-- [ ] Make the final judge-facing deployment accessible and complete hackathon metadata.
+- [ ] Run grounded-review hallucination and abstention evaluations for each enabled model tier.
+- [ ] Select a consented hero attempt/reference pair and manually verify its first divergence.
+- [ ] Replace remaining sample route content with consented production material.
+- [ ] Complete launch metadata and an end-to-end physical-phone acceptance pass.
 
-## Current acceptance position
+## Acceptance position
 
-- Phone-only capture and completed review: **working prototype**
-- Standalone game review without a successful send: **working prototype**
-- Durable ingestion and playback: **working prototype**
-- 2D pose and coarse biomechanics: **working, advisory**
-- Projected body-center/support/moment-arm mechanics: **working, advisory 2D proxies**
-- Visible hold shape and grip type: **schema + abstention groundwork; real hold crops not implemented**
-- Shared candidate hold/contact sequence: **groundwork working, unconfirmed**
-- Color-locked route understanding and corrected hold membership: **working prototype**
-- Contact-driven phase alignment and true BetaDiff: **not implemented**
-- Authoritative server video analysis: **not implemented**
-- Production privacy/authentication: **partial**
-
-## Shared decisions still required
-
-- Final failed/reference demo videos and explicit permission.
-- Manually agreed first divergence for the demo pair.
-- Contact confidence thresholds and correction UX.
-- Final retention, safety, and limitation wording.
+- Phone capture and upload: **working prototype**
+- Authoritative server video/CV processing: **implemented; production-environment verification required after this commit**
+- Standalone and comparison review: **implemented**
+- Chess-style move analysis UI: **implemented first iteration**
+- Grounded LLM review: **implemented with strict structured-output/reference validation**
+- Large-file multipart ingestion: **implemented with expiry and bounded-part validation**
+- Production privacy and operational hardening: **partial**

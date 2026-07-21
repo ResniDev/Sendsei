@@ -28,13 +28,22 @@
           "properties": {
             "file_name": { "type": "string", "minLength": 1, "maxLength": 180 },
             "last_modified_ms": { "type": "integer", "minimum": 0 },
-            "duration_ms": { "type": "integer", "minimum": 1, "maximum": 45000 },
+            "duration_ms": { "type": "integer", "minimum": 1, "maximum": 300000 },
             "width_px": { "type": "integer", "minimum": 1 },
             "height_px": { "type": "integer", "minimum": 1 },
             "rotation_degrees": { "enum": [0, 90, 180, 270] },
             "frame_rate": { "type": "number", "exclusiveMinimum": 0 },
             "mime_type": { "type": "string", "minLength": 1 },
-            "size_bytes": { "type": "integer", "minimum": 1, "maximum": 104857600 }
+            "size_bytes": { "type": "integer", "minimum": 1, "maximum": 524288000 }
+          },
+          "additionalProperties": false
+        },
+        "analysis_window": {
+          "type": "object",
+          "required": ["start_ms", "end_ms"],
+          "properties": {
+            "start_ms": { "type": "integer", "minimum": 0 },
+            "end_ms": { "type": "integer", "minimum": 2000 }
           },
           "additionalProperties": false
         }

@@ -14,7 +14,7 @@ from .models import Abstention, MediaIssue, MediaMetadata, MediaProbeResult
 @dataclass(frozen=True)
 class MediaPolicy:
     max_size_bytes: int = 100 * 1024 * 1024
-    max_duration_ms: int = 45_000
+    max_duration_ms: int = 90_000
     min_width_px: int = 320
     min_height_px: int = 240
     min_frame_rate: float = 5.0
@@ -38,7 +38,7 @@ def validate_metadata(
     if metadata.duration_ms <= 0:
         issues.append(MediaIssue("invalid_duration", "The decoder reported no usable duration."))
     elif metadata.duration_ms > policy.max_duration_ms:
-        issues.append(MediaIssue("media_too_long", "The video exceeds the 45 second limit."))
+        issues.append(MediaIssue("media_too_long", "The selected analysis window exceeds the 90 second limit."))
 
     if metadata.width_px < policy.min_width_px or metadata.height_px < policy.min_height_px:
         issues.append(MediaIssue("resolution_too_low", "The decoded video resolution is too low."))

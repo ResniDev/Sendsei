@@ -18,6 +18,8 @@ const MAX_JSON_BYTES = 131_072;
 const UPLOAD_WINDOW_MS = 15 * 60 * 1000;
 const SHORT_RETENTION_MS = 48 * 60 * 60 * 1000;
 const SAVED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const MULTIPART_THRESHOLD_BYTES = 100 * 1024 * 1024;
+const MULTIPART_CHUNK_BYTES = 8 * 1024 * 1024;
 const SAFE_JOB_ID = /^[A-Za-z0-9_-]{6,128}$/;
 
 interface R2PutResultLike {
@@ -31,6 +33,19 @@ interface R2GetResultLike extends R2PutResultLike {
   httpMetadata?: { contentType?: string };
 }
 
+interface R2UploadedPartLike {
+  partNumber: number;
+  etag: string;
+}
+
+interface R2MultipartUploadLike {
+  key: string;
+  uploadId: string;
+  uploadPart(partNumber: number, value: ReadableStream<Uint8Array> | ArrayBuffer): Promise<R2UploadedPartLike>;
+  complete(parts: R2UploadedPartLike[]): Promise<R2PutResultLike>;
+  abort(): Promise<void>;
+}
+
 export interface HostedUploadsBucket extends R2BucketLike {
   put(
     key: string,
@@ -41,6 +56,8 @@ export interface HostedUploadsBucket extends R2BucketLike {
     },
   ): Promise<R2PutResultLike | null>;
   get(key: string, options?: { range?: { offset: number; length: number } }): Promise<R2GetResultLike | null>;
+  createMultipartUpload?(key: string, options: { httpMetadata: { contentType: string }; customMetadata: Record<string, string> }): Promise<R2MultipartUploadLike>;
+  resumeMultipartUpload?(key: string, uploadId: string): R2MultipartUploadLike;
 }
 
 export interface HostedIngestionBindings {
@@ -179,6 +196,7 @@ async function handleCreate(
   validateCreate: HostedIngestionServices["validateCreate"],
   now: Date,
   makeToken: () => string,
+  uploads: HostedUploadsBucket,
   directUploadSigner?: DirectUploadSigner,
 ): Promise<Response> {
   let value: unknown;
@@ -302,22 +320,49 @@ async function handleCreate(
     return errorResponse("persistence_unavailable", "The upload service could not create a durable job.", 503, true);
   }
 
-  const uploadTarget = (attempt: "failed" | "reference") => ({
-    asset_id: persisted.assets[attempt]!.asset_id,
-    upload_url: `${origin}/api/analysis/jobs/${encodeURIComponent(persisted.job.job_id)}/uploads/${attempt}`,
-    protocol: "multipart" as const,
-    method: "PUT" as const,
-    headers: {
-      "content-type": persisted.assets[attempt]!.expected_content_type,
-      "x-sendsei-upload-token": rawTokens[attempt]!,
-    },
-    chunk_size_bytes: persisted.assets[attempt]!.expected_size_bytes,
-    expires_at: uploadExpiresAt,
-  });
-  let uploadTargets: { failed: DirectUploadTarget; reference?: DirectUploadTarget } = { failed: uploadTarget("failed"), ...(persisted.assets.reference ? { reference: uploadTarget("reference") } : {}) };
+  const createdFallbackUploads: R2MultipartUploadLike[] = [];
+  const uploadTarget = async (attempt: "failed" | "reference"): Promise<DirectUploadTarget> => {
+    const asset = persisted.assets[attempt]!;
+    const baseUrl = `${origin}/api/analysis/jobs/${encodeURIComponent(persisted.job.job_id)}/uploads/${attempt}`;
+    let uploadUrl = baseUrl;
+    let chunkSizeBytes = asset.expected_size_bytes;
+    if (asset.expected_size_bytes > MULTIPART_THRESHOLD_BYTES && uploads.createMultipartUpload) {
+      const multipart = await uploads.createMultipartUpload(asset.object_key, {
+        httpMetadata: { contentType: asset.expected_content_type },
+        customMetadata: { job_id: persisted.job.job_id, asset_id: asset.asset_id, attempt },
+      });
+      createdFallbackUploads.push(multipart);
+      uploadUrl = `${baseUrl}?upload_id=${encodeURIComponent(multipart.uploadId)}`;
+      chunkSizeBytes = MULTIPART_CHUNK_BYTES;
+    }
+    return {
+      asset_id: asset.asset_id,
+      upload_url: uploadUrl,
+      protocol: "multipart" as const,
+      method: "PUT" as const,
+      headers: {
+        "content-type": asset.expected_content_type,
+        "x-sendsei-upload-token": rawTokens[attempt]!,
+      },
+      chunk_size_bytes: chunkSizeBytes,
+      expires_at: uploadExpiresAt,
+    };
+  };
+  let uploadTargets: { failed: DirectUploadTarget; reference?: DirectUploadTarget } | undefined;
   if (directUploadSigner) {
     try { uploadTargets = await createDirectUploadTargets(persisted.assets, directUploadSigner, uploadExpiresAt); }
     catch { /* The streamed Worker endpoint is the intentional fallback. */ }
+  }
+  if (!uploadTargets) {
+    try {
+      uploadTargets = {
+        failed: await uploadTarget("failed"),
+        ...(persisted.assets.reference ? { reference: await uploadTarget("reference") } : {}),
+      };
+    } catch {
+      await Promise.allSettled(createdFallbackUploads.map((upload) => upload.abort()));
+      return errorResponse("upload_unavailable", "The upload service could not prepare this analysis.", 503, true);
+    }
   }
   return jsonResponse({
     contract_version: input.contract_version,
@@ -353,10 +398,51 @@ async function handleUpload(
   if (!tokensMatch(asset.upload_token_hash, suppliedHash)) {
     return errorResponse("invalid_upload_token", "This upload link is not valid.", 403);
   }
+  const url = new URL(request.url);
+  const uploadId = url.searchParams.get("upload_id");
+  if (request.method === "POST") {
+    if (!uploadId || !uploads.resumeMultipartUpload) return errorResponse("invalid_upload", "This multipart upload cannot be finalized.", 400);
+    let value: unknown;
+    try { value = await readJson(request); }
+    catch { return errorResponse("invalid_request", "Send valid uploaded-part metadata.", 400); }
+    const parts = (value as { parts?: unknown })?.parts;
+    const expectedPartCount = Math.ceil(asset.expected_size_bytes / MULTIPART_CHUNK_BYTES);
+    if (!Array.isArray(parts) || parts.length !== expectedPartCount || parts.some((part, index) => {
+      const candidate = part as Partial<R2UploadedPartLike>;
+      return candidate.partNumber !== index + 1 || typeof candidate.etag !== "string" || !candidate.etag;
+    })) return errorResponse("invalid_request", "Uploaded parts are incomplete.", 400);
+    try {
+      const stored = await uploads.resumeMultipartUpload(asset.object_key, uploadId).complete(parts as R2UploadedPartLike[]);
+      const head = await uploads.head(asset.object_key);
+      if (!head || head.size !== asset.expected_size_bytes) {
+        await uploads.delete(asset.object_key);
+        return errorResponse("size_mismatch", "The completed video size does not match its metadata.", 400);
+      }
+      return jsonResponse({ size_bytes: head.size, etag: stored.httpEtag ?? `"${stored.etag}"` });
+    } catch {
+      return errorResponse("upload_unavailable", "The multipart video could not be finalized. Retry the upload.", 503, true);
+    }
+  }
   if (normalizeContentType(request.headers.get("content-type")) !== asset.expected_content_type.toLowerCase()) {
     return errorResponse("content_type_mismatch", "The uploaded clip type does not match its metadata.", 415);
   }
   const contentLength = request.headers.get("content-length");
+  const partNumber = Number(url.searchParams.get("part_number"));
+  if (uploadId) {
+    if (!uploads.resumeMultipartUpload || !Number.isInteger(partNumber) || partNumber < 1) return errorResponse("invalid_upload", "This video part is invalid.", 400);
+    const offset = (partNumber - 1) * MULTIPART_CHUNK_BYTES;
+    const expectedLength = Math.min(MULTIPART_CHUNK_BYTES, asset.expected_size_bytes - offset);
+    if (expectedLength <= 0 || contentLength === null || Number(contentLength) !== expectedLength) {
+      return errorResponse("size_mismatch", "This video part has the wrong size.", 400);
+    }
+    if (!request.body) return errorResponse("empty_upload", "The video part is empty.", 400);
+    try {
+      const part = await uploads.resumeMultipartUpload(asset.object_key, uploadId).uploadPart(partNumber, request.body);
+      return jsonResponse({ partNumber: part.partNumber, etag: part.etag }, 200);
+    } catch {
+      return errorResponse("upload_unavailable", "This video part could not be stored. Retry it.", 503, true);
+    }
+  }
   if (contentLength !== null && Number(contentLength) !== asset.expected_size_bytes) {
     return errorResponse("size_mismatch", "The uploaded clip size does not match its metadata.", 400);
   }
@@ -666,12 +752,12 @@ export async function handleHostedIngestionRequest(
 
   if (url.pathname === "/api/analysis/jobs") {
     if (request.method !== "POST") return errorResponse("method_not_allowed", "Use POST to create an analysis job.", 405);
-    return handleCreate(request, url.origin, store, services.validateCreate, now, makeToken, services.directUploadSigner);
+    return handleCreate(request, url.origin, store, services.validateCreate, now, makeToken, bindings.UPLOADS, services.directUploadSigner);
   }
 
   const uploadMatch = url.pathname.match(/^\/api\/analysis\/jobs\/([A-Za-z0-9_-]{6,128})\/uploads\/(failed|reference)$/);
   if (uploadMatch) {
-    if (request.method !== "PUT") return errorResponse("method_not_allowed", "Use PUT to upload this clip.", 405);
+    if (request.method !== "PUT" && request.method !== "POST") return errorResponse("method_not_allowed", "Use PUT to upload parts or POST to finalize them.", 405);
     return handleUpload(request, uploadMatch[1], uploadMatch[2] as "failed" | "reference", store, bindings.UPLOADS, now);
   }
 

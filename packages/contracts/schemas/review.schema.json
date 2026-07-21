@@ -13,7 +13,7 @@
       "properties": {
         "phase_id": { "type": "string" },
         "failed_frame_id": { "type": "string" },
-        "reference_frame_id": { "type": "string" },
+        "reference_frame_id": { "type": ["string", "null"] },
         "observation": { "type": "string" },
         "inference": { "type": "string" },
         "evidence_quality": { "enum": ["high", "medium", "low", "insufficient"] },

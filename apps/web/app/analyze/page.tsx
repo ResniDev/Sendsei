@@ -11,5 +11,5 @@ export const dynamic = "force-dynamic";
 
 export default async function AnalyzePage() {
   await requirePageUser("/analyze");
-  return <AnalyzeCapture liveRecordingOverlayEnabled={process.env.LIVE_RECORDING_OVERLAY_ENABLED === "true"} />;
+  return <AnalyzeCapture liveRecordingOverlayEnabled={process.env.LIVE_RECORDING_OVERLAY_ENABLED !== "false"} />;
 }

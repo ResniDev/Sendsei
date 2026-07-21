@@ -11,7 +11,7 @@ export const reviewOutputSchema = {
     "limitations",
   ],
   properties: {
-    contract_version: { type: "string", const: "0.1.0" },
+    contract_version: { type: "string", enum: ["0.1.0", "0.2.0"] },
     summary: { type: "string", minLength: 1 },
     first_divergence: {
       type: "object",
@@ -29,7 +29,12 @@ export const reviewOutputSchema = {
       properties: {
         phase_id: { type: "string", minLength: 1 },
         failed_frame_id: { type: "string", minLength: 1 },
-        reference_frame_id: { type: "string", minLength: 1 },
+        reference_frame_id: {
+          anyOf: [
+            { type: "string", minLength: 1 },
+            { type: "null" },
+          ],
+        },
         observation: { type: "string", minLength: 1 },
         inference: { type: "string", minLength: 1 },
         evidence_quality: { enum: ["high", "medium", "low", "insufficient"] },
@@ -59,4 +64,3 @@ export const reviewOutputSchema = {
     limitations: { type: "array", items: { type: "string" } },
   },
 } as const;
-

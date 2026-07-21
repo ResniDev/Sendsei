@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from adapter import align_contact_sequences, assemble_v02, route_map_to_holds, stamp_hash
+from adapter import align_contact_sequences, assemble_v02, route_map_to_holds, select_review_frames, stamp_hash
 
 
 def route_map():
@@ -46,3 +46,33 @@ def test_standalone_does_not_fabricate_reference_and_hash_is_repeatable():
 def test_comparison_alignment_emits_only_unmatched_states():
     divergences = align_contact_sequences(attempt("F-P01", "H2"), attempt("R-P01", "H1"))
     assert divergences[0]["phase_id"] == "F-P01"
+
+
+def test_review_frames_include_both_attempts_when_comparing():
+    frames = [
+        {"frame_id": f"F-{index}", "attempt": "failed", "phase_id": "F-P01", "time_ms": index}
+        for index in range(20)
+    ] + [
+        {"frame_id": f"R-{index}", "attempt": "reference", "phase_id": "R-P01", "time_ms": index}
+        for index in range(3)
+    ]
+    document = {
+        "attempts": {
+            "failed": {"key_moments": [{"phase_id": "F-P01"}]},
+            "reference": {"key_moments": [{"phase_id": "R-P01"}]},
+        },
+        "divergence_candidates": [{"phase_id": "F-P01"}],
+        "evidence_frames": frames,
+    }
+
+    selected = select_review_frames(document, limit=12)
+
+    assert len(selected) == 12
+    assert {frame["attempt"] for frame in selected} == {"failed", "reference"}
+    assert [frame["attempt"] for frame in selected[:6]] == [
+        "failed", "reference", "failed", "reference", "failed", "reference",
+    ]
+
+
+def test_review_frame_selection_is_empty_for_non_positive_limit():
+    assert select_review_frames({"attempts": {}, "evidence_frames": []}, limit=0) == []

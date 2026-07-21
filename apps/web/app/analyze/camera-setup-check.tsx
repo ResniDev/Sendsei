@@ -5,6 +5,7 @@ import type { CaptureQualityReport, ConfirmedRouteMap } from "@sendsei/contracts
 import { measureImageData, summarizeFrameMeasurements, type FrameMeasurements } from "@/lib/capture/quality-analyzer";
 import { createCandidateContactTracker, type CandidateContact } from "@/lib/analysis/live-contact-analysis";
 import { startLiveClimbingAnalysis, type LiveClimbingUpdate, type LivePoseSession } from "@/lib/analysis/live-climbing-analyzer";
+import { createLiveAttemptDetector, type LiveAttemptPhase } from "@/lib/analysis/live-attempt-detector";
 import styles from "./analyze.module.css";
 
 type CameraState = "idle" | "starting" | "running" | "blocked";
@@ -27,18 +28,21 @@ export function CameraSetupCheck({ target, routeMap, disabled, onRecorded, onWal
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingRef = useRef(false);
   const recordTimerRef = useRef<number | null>(null);
   const samplesRef = useRef<FrameMeasurements[]>([]);
   const poseSessionRef = useRef<LivePoseSession | null>(null);
   const contactTrackerRef = useRef(createCandidateContactTracker());
   const routeMapRef = useRef(routeMap);
   const startGenerationRef = useRef(0);
+  const attemptDetectorRef = useRef(createLiveAttemptDetector());
   const [state, setState] = useState<CameraState>("idle");
   const [recording, setRecording] = useState<RecordingState>("idle");
   const [elapsed, setElapsed] = useState(0);
   const [report, setReport] = useState<CaptureQualityReport | null>(null);
   const [livePose, setLivePose] = useState<LiveClimbingUpdate | null>(null);
   const [contacts, setContacts] = useState<CandidateContact[]>([]);
+  const [attemptPhase, setAttemptPhase] = useState<LiveAttemptPhase>("waiting");
   const [message, setMessage] = useState("Open the rear camera, capture a clear wall map, then record without leaving this page.");
   const supported =
     typeof window !== "undefined" &&
@@ -56,6 +60,7 @@ export function CameraSetupCheck({ target, routeMap, disabled, onRecorded, onWal
     recordTimerRef.current = null;
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
     recorderRef.current = null;
+    recordingRef.current = false;
     poseSessionRef.current?.stop();
     poseSessionRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -65,6 +70,7 @@ export function CameraSetupCheck({ target, routeMap, disabled, onRecorded, onWal
     setLivePose(null);
     setContacts([]);
     setRecording("idle");
+    setAttemptPhase("waiting");
     setState("idle");
   };
 
@@ -104,7 +110,18 @@ export function CameraSetupCheck({ target, routeMap, disabled, onRecorded, onWal
         poseSessionRef.current = await startLiveClimbingAnalysis(video, (update) => {
           setLivePose(update);
           const activeRoute = routeMapRef.current;
-          setContacts(activeRoute ? contactTrackerRef.current(update.points, activeRoute, update.timestampMs) : []);
+          const nextContacts = activeRoute ? contactTrackerRef.current(update.points, activeRoute, update.timestampMs) : [];
+          setContacts(nextContacts);
+          if (recordingRef.current) {
+            const detection = attemptDetectorRef.current.observe(update, nextContacts.length);
+            setAttemptPhase(detection.phase);
+            if (detection.phase === "possible_fall") {
+              setMessage("Possible fall detected. If you recover, recording continues automatically.");
+            } else if (detection.phase === "finished" && recorderRef.current?.state === "recording") {
+              setMessage("Fall detected. Finishing the recording and preparing the attempt for review.");
+              recorderRef.current.stop();
+            }
+          }
         });
       } catch { setMessage("Recording is ready. The advisory overlay is unavailable, so use the framing and lighting checks."); }
     } catch {
@@ -120,32 +137,36 @@ export function CameraSetupCheck({ target, routeMap, disabled, onRecorded, onWal
     const chunks: Blob[] = [];
     const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: kind === "recording" ? 4_000_000 : 1_500_000 });
     recorderRef.current = recorder;
+    recordingRef.current = kind === "recording";
+    attemptDetectorRef.current.reset();
+    setAttemptPhase("waiting");
     setRecording(kind);
     setElapsed(0);
     const started = performance.now();
     recordTimerRef.current = window.setInterval(() => {
       const seconds = Math.round((performance.now() - started) / 1_000);
       setElapsed(seconds);
-      if (kind === "recording" && seconds >= 45 && recorder.state === "recording") recorder.stop();
+      if (kind === "recording" && seconds >= 300 && recorder.state === "recording") recorder.stop();
     }, 250);
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     recorder.onstop = () => {
       if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
+      recordingRef.current = false;
       setRecording("idle");
       const baseMime = mimeType.split(";", 1)[0];
       const extension = baseMime === "video/mp4" ? "mp4" : "webm";
       const file = new File(chunks, `${kind === "recording" ? target : "wall-map"}-${Date.now()}.${extension}`, { type: baseMime, lastModified: Date.now() });
-      if (kind === "recording") { onRecorded(target, file); setMessage("Recording saved in this page. You can review it below or record again."); }
+      if (kind === "recording") { onRecorded(target, file); setMessage("Recording complete. Sendsei is checking the attempt, then upload and move-by-move analysis start automatically."); }
       else { onWallSample(file); setMessage("Wall map captured. Confirm the route color and holds below before recording."); }
     };
-    recorder.start(250);
+    recorder.start(2_000);
     if (durationMs) window.setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, durationMs);
   };
 
   const status = report?.rating === "good" ? "View looks ready" : report?.rating === "poor" ? "Adjust before filming" : state === "running" ? "Camera ready" : "In-page recorder";
   return <section className={styles.liveCheck} data-active={state === "running"}>
-    <div className={styles.liveCheckHeading}><div><p>Live advisory capture</p><h2>{status}</h2></div><span data-rating={report?.rating ?? state}>{recording === "recording" ? `${elapsed}s` : state === "running" ? "Live" : "Private"}</span></div>
+    <div className={styles.liveCheckHeading}><div><p>Live attempt capture</p><h2>{status}</h2></div><span data-rating={report?.rating ?? state}>{recording === "recording" ? `${elapsed}s · ${attemptPhase.replace("_", " ")}` : state === "running" ? "Live" : "Private"}</span></div>
     <div className={styles.livePreview} hidden={state !== "running" && state !== "starting"}>
       <video ref={videoRef} autoPlay muted playsInline aria-label="Live rear-camera recorder" />
       <svg className={styles.liveSkeleton} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
@@ -162,7 +183,7 @@ export function CameraSetupCheck({ target, routeMap, disabled, onRecorded, onWal
     <div className={styles.liveControls}>
       {state !== "running" ? <button type="button" className={styles.liveButton} onClick={startCamera} disabled={disabled || state === "starting"}>{state === "starting" ? "Opening camera…" : "Open in-page recorder"}</button> : <>
         <button type="button" className={styles.liveButton} onClick={() => capture("sampling_wall", 1200)} disabled={disabled || recording !== "idle"}>Capture wall map</button>
-        <button type="button" className={styles.liveRecordButton} onClick={() => recording === "recording" ? recorderRef.current?.stop() : capture("recording")} disabled={disabled || recording === "sampling_wall" || (!routeMap && recording !== "recording")}>{recording === "recording" ? `Stop recording · ${elapsed}s` : `Record ${target === "failed" ? "attempt" : "reference"}`}</button>
+        <button type="button" className={styles.liveRecordButton} onClick={() => recording === "recording" ? recorderRef.current?.stop() : capture("recording")} disabled={disabled || recording === "sampling_wall" || (!routeMap && recording !== "recording")}>{recording === "recording" ? `Finish climb · ${elapsed}s` : `Record ${target === "failed" ? "attempt" : "reference"}`}</button>
         <button type="button" className={styles.liveButton} onClick={stopCamera} disabled={recording !== "idle"}>Close</button>
       </>}
     </div>

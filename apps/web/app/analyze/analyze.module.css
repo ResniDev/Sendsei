@@ -109,6 +109,14 @@
 .fileDetails strong { display: block; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .fileDetails span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
 .textButton { min-width: 54px; min-height: 36px; padding: 0; border: 0; background: transparent; color: #775347; font-size: 11px; font-weight: 800; cursor: pointer; }
+.windowSelector { margin: 0 0 12px; padding: 13px; display: grid; gap: 10px; border-radius: 11px; background: #e9e6dd; }
+.windowSelector > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.windowSelector strong { font-size: 11px; }
+.windowSelector span { color: var(--muted); font-size: 9px; }
+.windowSelector label { display: grid; grid-template-columns: 42px 1fr; align-items: center; gap: 8px; color: var(--muted); font-size: 9px; font-weight: 800; text-transform: uppercase; }
+.windowSelector input { width: 100%; accent-color: var(--ink); }
+.windowSelector button { justify-self: end; min-height: 38px; padding: 0 13px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 10px; font-weight: 820; cursor: pointer; }
+.windowSelector button:disabled { opacity: .4; cursor: default; }
 .errorList, .warningList { margin: 0 0 9px; padding: 11px 12px 11px 29px; border-radius: 8px; font-size: 11px; line-height: 1.4; }
 .errorList { background: #ffe4dc; color: #7d321f; }
 .warningList { background: #fff1c9; color: #654c15; }

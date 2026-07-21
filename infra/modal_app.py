@@ -17,6 +17,7 @@ browser or publish the R2 bucket.
 from __future__ import annotations
 
 import hmac
+import hashlib
 import json
 import os
 import re
@@ -37,7 +38,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 PIPELINE_VERSION = "cv-0.2.0"
 FFMPEG_APT_PACKAGE = "ffmpeg"
 CONTRACT_VERSION = "0.2.0"
-MAX_UPLOAD_BYTES = 104_857_600
+MAX_UPLOAD_BYTES = 524_288_000
+MAX_SOURCE_DURATION_MS = 300_000
+MAX_ANALYSIS_WINDOW_MS = 90_000
+MIN_ANALYSIS_WINDOW_MS = 2_000
+MULTIPART_THRESHOLD_BYTES = 104_857_600
+MULTIPART_CHUNK_BYTES = 8 * 1024 * 1024
 UPLOAD_TTL_SECONDS = 15 * 60
 ALLOWED_VIDEO_TYPES = {
     "video/mp4": "mp4",
@@ -62,6 +68,34 @@ image = (
 
 app = modal.App("sendsei-cv-worker", image=image)
 api = FastAPI(title="Sendsei authoritative CV BFF", version=CONTRACT_VERSION, docs_url=None, redoc_url=None)
+
+
+@api.middleware("http")
+async def _live_upload_cors(request: Request, call_next):
+    """Allow only the configured web app to send browser multipart chunks."""
+    if re.fullmatch(r"/v1/analysis/jobs/job_[0-9a-f]{32}/uploads/(failed|reference)", request.url.path):
+        origin = request.headers.get("origin")
+        try:
+            allowed_origin = _web_origin()
+        except RuntimeError:
+            allowed_origin = ""
+        if origin and origin != allowed_origin:
+            return Response(status_code=403)
+        headers = {
+            "Access-Control-Allow-Origin": allowed_origin,
+            "Access-Control-Allow-Methods": "PUT, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "content-type, x-sendsei-upload-token",
+            "Access-Control-Expose-Headers": "etag",
+            "Access-Control-Max-Age": "900",
+            "Vary": "Origin",
+        }
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=headers)
+        response = await call_next(request)
+        for name, value in headers.items():
+            response.headers[name] = value
+        return response
+    return await call_next(request)
 
 
 def _now() -> str:
@@ -176,11 +210,26 @@ def _asset_from_request(request: dict[str, Any], attempt: str, job_id: str) -> d
     video = capture.get("video") if isinstance(capture, dict) else None
     content_type = video.get("mime_type") if isinstance(video, dict) else None
     size = video.get("size_bytes") if isinstance(video, dict) else None
+    duration_ms = video.get("duration_ms") if isinstance(video, dict) else None
+    analysis_window = capture.get("analysis_window") if isinstance(capture, dict) else None
     asset_id = input_attempt.get("asset_id")
     if input_attempt.get("attempt") != attempt or not isinstance(asset_id, str) or not asset_id:
         raise ValueError(f"invalid {attempt} asset")
-    if content_type not in ALLOWED_VIDEO_TYPES or not isinstance(size, int) or not 0 < size <= MAX_UPLOAD_BYTES:
+    if content_type not in ALLOWED_VIDEO_TYPES or isinstance(size, bool) or not isinstance(size, int) or not 0 < size <= MAX_UPLOAD_BYTES:
         raise ValueError(f"unsupported {attempt} video")
+    if isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or not 0 < duration_ms <= MAX_SOURCE_DURATION_MS:
+        raise ValueError(f"unsupported {attempt} video duration")
+    if analysis_window is None:
+        if duration_ms > MAX_ANALYSIS_WINDOW_MS:
+            raise ValueError(f"{attempt} requires an analysis window")
+    else:
+        if not isinstance(analysis_window, dict):
+            raise ValueError(f"invalid {attempt} analysis window")
+        start_ms, end_ms = analysis_window.get("start_ms"), analysis_window.get("end_ms")
+        if (isinstance(start_ms, bool) or isinstance(end_ms, bool)
+                or not isinstance(start_ms, int) or not isinstance(end_ms, int) or start_ms < 0
+                or end_ms > duration_ms or not MIN_ANALYSIS_WINDOW_MS <= end_ms - start_ms <= MAX_ANALYSIS_WINDOW_MS):
+            raise ValueError(f"invalid {attempt} analysis window")
     return {
         "asset_id": asset_id,
         "object_key": _asset_key(job_id, attempt, content_type),
@@ -223,7 +272,23 @@ def _validate_create_request(value: Any) -> tuple[dict[str, Any], str, dict[str,
     return value, job_id, assets
 
 
-def _signed_upload(s3: Any, asset: dict[str, Any], expires_at: str) -> dict[str, Any]:
+def _signed_upload(s3: Any, asset: dict[str, Any], expires_at: str, *, job_id: str, attempt: str, api_origin: str) -> dict[str, Any]:
+    if asset["size_bytes"] > MULTIPART_THRESHOLD_BYTES:
+        created = s3.create_multipart_upload(
+            Bucket=_bucket(), Key=asset["object_key"], ContentType=asset["content_type"],
+            Metadata={"job_id": job_id, "asset_id": asset["asset_id"], "attempt": attempt},
+        )
+        raw_token = uuid.uuid4().hex + uuid.uuid4().hex
+        asset["multipart_upload_id"] = created["UploadId"]
+        asset["upload_token_hash"] = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        asset["upload_expires_at"] = expires_at
+        return {
+            "asset_id": asset["asset_id"],
+            "upload_url": f"{api_origin}/v1/analysis/jobs/{job_id}/uploads/{attempt}?upload_id={created['UploadId']}",
+            "protocol": "multipart", "method": "PUT",
+            "headers": {"content-type": asset["content_type"], "x-sendsei-upload-token": raw_token},
+            "chunk_size_bytes": MULTIPART_CHUNK_BYTES, "expires_at": expires_at,
+        }
     expires_in = max(1, int((datetime.fromisoformat(expires_at.replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds()))
     url = s3.generate_presigned_url(
         "put_object",
@@ -319,7 +384,14 @@ def run_analysis(task: dict[str, Any]) -> dict[str, Any]:
                 source = base / f"{kind}.source"
                 s3.download_file(bucket, assets[kind]["object_key"], str(source))
                 normalized = base / f"{kind}_norm.mp4"
-                processing.normalize(source, normalized)
+                capture = assets[kind].get("capture", {})
+                analysis_window = capture.get("analysis_window", {}) if isinstance(capture, dict) else {}
+                processing.normalize(
+                    source,
+                    normalized,
+                    start_ms=int(analysis_window.get("start_ms", 0)),
+                    end_ms=int(analysis_window["end_ms"]) if analysis_window.get("end_ms") is not None else None,
+                )
                 _emit(s3, task, "processing", "detecting_pose", 25 + index * 25, message=f"Extracting dense pose for the {kind} attempt.")
                 landmarks = base / f"{kind}.landmarks.json"
                 processing.extract_landmarks(normalized, landmarks)
@@ -358,6 +430,15 @@ def run_analysis(task: dict[str, Any]) -> dict[str, Any]:
 
             _emit(s3, task, "reviewing", "grounding_review", 90, message="Grounding one coaching cue in CV evidence.")
             review_evidence = json.loads(json.dumps(evidence))
+            selected_frames = adapter.select_review_frames(review_evidence, limit=12)
+            selected_ids = {frame["frame_id"] for frame in selected_frames}
+            review_evidence["evidence_frames"] = selected_frames + [
+                frame for frame in review_evidence["evidence_frames"]
+                if frame["frame_id"] not in selected_ids
+            ]
+            # This transport copy is reordered and receives expiring image URLs,
+            # so the persisted evidence hash would no longer describe its bytes.
+            review_evidence.pop("evidence_hash", None)
             for frame in review_evidence["evidence_frames"][:12]:
                 frame["image_url"] = s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": f"{prefix}/frames/{frame['frame_id']}.png"}, ExpiresIn=900)
             review_response = _post_json(_review_url(), os.environ["REVIEW_SERVICE_TOKEN"], {"job_id": job_id, "evidence": review_evidence})
@@ -390,11 +471,84 @@ async def create_analysis_job(request: Request) -> Response:
     now = _now()
     expires_at = (datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_TTL_SECONDS)).isoformat(timespec="seconds").replace("+00:00", "Z")
     s3 = _r2_client()
+    api_origin = str(request.base_url).rstrip("/")
+    targets = {kind: _signed_upload(s3, asset, expires_at, job_id=job_id, attempt=kind, api_origin=api_origin) for kind, asset in assets.items()}
     task = {"version": 1, "job_id": job_id, "analysis_mode": value.get("analysis_mode", "comparison"), "contract_version": CONTRACT_VERSION, "assets": assets, "route_map": value["route_map"], "web_origin": origin, "persist_job": True}
     job = {"contract_version": CONTRACT_VERSION, "job_id": job_id, "state": "uploading", "created_at": now, "updated_at": now, "progress": {"stage": "waiting_for_uploads", "percent": 0, "updated_at": now}, "client_request_id": value["client_request_id"], "assets": assets, "task": task}
     _write_json(s3, _job_key(job_id), job)
-    targets = {kind: _signed_upload(s3, asset, expires_at) for kind, asset in assets.items()}
     return JSONResponse({"contract_version": CONTRACT_VERSION, "job_id": job_id, "state": "uploading", "created_at": now, "status_url": f"{origin}/api/analysis/jobs/{job_id}", "upload_targets": targets})
+
+
+@api.api_route("/v1/analysis/jobs/{job_id}/uploads/{attempt}", methods=["PUT", "POST"])
+async def upload_analysis_part(job_id: str, attempt: str, request: Request) -> Response:
+    """Upload/finalize bounded multipart chunks without exposing R2 credentials."""
+    if not JOB_ID_RE.fullmatch(job_id) or attempt not in {"failed", "reference"}:
+        return _error("invalid_request", "Invalid multipart upload.", 400)
+    try:
+        s3 = _r2_client()
+        job = _read_json(s3, _job_key(job_id))
+        asset = job["assets"][attempt]
+    except Exception:
+        return _error("job_not_found", "This analysis upload does not exist.", 404)
+    supplied = request.headers.get("x-sendsei-upload-token", "")
+    supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(str(asset.get("upload_token_hash", "")), supplied_hash):
+        return _error("invalid_upload_token", "This upload link is not valid.", 403)
+    upload_id = request.query_params.get("upload_id")
+    if not upload_id or not hmac.compare_digest(str(asset.get("multipart_upload_id", "")), upload_id):
+        return _error("invalid_upload", "This multipart upload is not valid.", 403)
+    try:
+        upload_expires_at = datetime.fromisoformat(str(asset["upload_expires_at"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        return _error("invalid_upload", "This multipart upload is not valid.", 403)
+    if upload_expires_at <= datetime.now(timezone.utc):
+        return _error("upload_expired", "This upload link expired. Start the analysis again.", 410)
+
+    if request.method == "PUT":
+        try:
+            part_number = int(request.query_params.get("part_number", "0"))
+            offset = (part_number - 1) * MULTIPART_CHUNK_BYTES
+            expected = min(MULTIPART_CHUNK_BYTES, int(asset["size_bytes"]) - offset)
+            content_length = request.headers.get("content-length")
+            if part_number < 1 or expected <= 0 or content_length is None or int(content_length) != expected:
+                raise ValueError("video part size does not match")
+        except (TypeError, ValueError):
+            return _error("invalid_upload_part", "This video part has the wrong size.", 400)
+        body = await request.body()
+        if len(body) != expected:
+            return _error("invalid_upload_part", "This video part has the wrong size.", 400)
+        try:
+            result = s3.upload_part(Bucket=_bucket(), Key=asset["object_key"], UploadId=upload_id, PartNumber=part_number, Body=body)
+            return JSONResponse({"partNumber": part_number, "etag": str(result["ETag"]).strip('"')})
+        except Exception:
+            return _error("upload_part_failed", "This video part could not be stored. Retry it.", 503, True)
+
+    try:
+        value = await request.json()
+        parts = value.get("parts") if isinstance(value, dict) else None
+        expected_part_count = (int(asset["size_bytes"]) + MULTIPART_CHUNK_BYTES - 1) // MULTIPART_CHUNK_BYTES
+        if not isinstance(parts, list) or len(parts) != expected_part_count:
+            raise ValueError("uploaded parts are required")
+        completed_parts = []
+        for expected_part_number, part in enumerate(parts, start=1):
+            if (not isinstance(part, dict) or part.get("partNumber") != expected_part_number
+                    or not isinstance(part.get("etag"), str) or not part["etag"].strip('"')):
+                raise ValueError("uploaded parts are incomplete")
+            completed_parts.append({"PartNumber": expected_part_number, "ETag": part["etag"].strip('"')})
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return _error("invalid_upload_parts", "Uploaded parts are incomplete or out of order.", 400)
+    try:
+        result = s3.complete_multipart_upload(
+            Bucket=_bucket(), Key=asset["object_key"], UploadId=upload_id,
+            MultipartUpload={"Parts": completed_parts},
+        )
+        head = s3.head_object(Bucket=_bucket(), Key=asset["object_key"])
+        if head.get("ContentLength") != asset["size_bytes"]:
+            s3.delete_object(Bucket=_bucket(), Key=asset["object_key"])
+            return _error("size_mismatch", "The completed video size does not match its metadata.", 400)
+        return JSONResponse({"size_bytes": head["ContentLength"], "etag": str(result.get("ETag", "")).strip('"')})
+    except Exception:
+        return _error("upload_finalize_failed", "The multipart video could not be finalized. Retry the upload.", 503, True)
 
 
 @api.post("/v1/analysis/jobs/{job_id}/uploads-complete")

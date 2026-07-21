@@ -83,14 +83,43 @@ export interface LandmarkFrame {
   points: Record<string, Point>;
 }
 
+export interface PhaseContactChange {
+  limb: Limb;
+  hold_id: string;
+}
+
+export interface PhaseFlag {
+  kind: "crux_candidate" | "regrab" | "high_sway" | "long_dwell" | "quick_execution" | "low_visibility";
+  phase_id: string;
+  window: { start_ms: number; end_ms: number };
+  limbs: Limb[];
+  hold_ids: string[];
+  landmark_ids: number[];
+  metric_ids: string[];
+  formula: string;
+  evidence_quality: EvidenceQuality;
+  quality_reasons: string[];
+}
+
+export interface KeyMoment {
+  rank: number;
+  phase_id: string;
+  kind: PhaseFlag["kind"];
+  time_ms: number;
+  formula: string;
+}
+
 export interface Phase {
   phase_id: string;
   label: string;
   start_ms: number;
   end_ms: number;
   contacts: Contact[];
+  established?: PhaseContactChange[];
+  released?: PhaseContactChange[];
   landmarks: LandmarkFrame[];
   metrics: Metric[];
+  flags?: PhaseFlag[];
   evidence_quality: EvidenceQuality;
   low_quality_reasons: string[];
 }
@@ -99,6 +128,8 @@ export interface Attempt {
   video_url: string;
   duration_ms: number;
   phases: Phase[];
+  key_moments?: KeyMoment[];
+  analysis_end_ms?: number;
 }
 
 export interface DivergenceCandidate {
@@ -140,6 +171,7 @@ export interface CvEvidence {
   divergence_candidates: DivergenceCandidate[];
   evidence_frames: EvidenceFrame[];
   limitations: string[];
+  evidence_hash?: string;
 }
 
 export interface TimelineMark {
@@ -159,7 +191,7 @@ export interface Review {
   first_divergence: {
     phase_id: string;
     failed_frame_id: string;
-    reference_frame_id?: string;
+    reference_frame_id?: string | null;
     observation: string;
     inference: string;
     evidence_quality: EvidenceQuality;
