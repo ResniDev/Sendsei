@@ -21,7 +21,7 @@ npm install --prefix apps/web
 npm run dev
 ```
 
-Open the local address printed by the app. `/analyze` is the real phone capture flow. It keeps clips on-device until the configured worker returns direct-upload targets. The sample review uses synthetic visual stages until the consented demo videos are added.
+Open the local address printed by the app. `/analyze` is the real phone capture flow. It keeps clips on-device until the configured worker returns direct-upload targets. `/review` serves the baked demo with its shipped clips and evidence frames, while completed live jobs stream their media through the analysis proxy.
 
 ## Validate
 
