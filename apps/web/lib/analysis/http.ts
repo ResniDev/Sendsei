@@ -1,8 +1,13 @@
 export type ApiErrorCode =
   | "invalid_request"
+  | "unauthorized"
+  | "not_found"
+  | "daily_quota_exceeded"
+  | "persistence_unavailable"
   | "pipeline_not_configured"
   | "pipeline_unavailable"
-  | "openai_not_configured"
+  | "review_not_configured"
+  | "review_already_requested"
   | "review_failed"
   | "invalid_model_output";
 
@@ -43,4 +48,3 @@ export async function readJson(request: Request): Promise<unknown> {
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-

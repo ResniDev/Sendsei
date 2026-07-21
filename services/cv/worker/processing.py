@@ -26,8 +26,11 @@ def _run(script: str, *args: str) -> None:
     )
 
 
-def normalize(src: Path, dst: Path) -> None:
-    _run("normalize.py", str(src), str(dst))
+def normalize(src: Path, dst: Path, *, start_ms: int = 0, end_ms: int | None = None) -> None:
+    args = [str(src), str(dst), "--start-ms", str(start_ms)]
+    if end_ms is not None:
+        args.extend(["--end-ms", str(end_ms)])
+    _run("normalize.py", *args)
 
 
 def extract_landmarks(video: Path, out_json: Path) -> None:

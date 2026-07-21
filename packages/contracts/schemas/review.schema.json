@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sendsei.app/contracts/review-0.1.0.schema.json",
-  "title": "Sendsei Review 0.1.0",
+  "$id": "https://sendsei.app/contracts/review-0.2.0.schema.json",
+  "title": "Sendsei Review 0.2.0 (backward compatible)",
   "type": "object",
   "required": ["contract_version", "summary", "first_divergence", "timeline_marks", "one_cue", "drill", "limitations"],
   "properties": {
-    "contract_version": { "const": "0.1.0" },
+    "contract_version": { "enum": ["0.1.0", "0.2.0"] },
     "summary": { "type": "string" },
     "first_divergence": {
       "type": "object",
@@ -13,7 +13,7 @@
       "properties": {
         "phase_id": { "type": "string" },
         "failed_frame_id": { "type": "string" },
-        "reference_frame_id": { "type": "string" },
+        "reference_frame_id": { "type": ["string", "null"] },
         "observation": { "type": "string" },
         "inference": { "type": "string" },
         "evidence_quality": { "enum": ["high", "medium", "low", "insufficient"] },
@@ -29,4 +29,3 @@
   },
   "additionalProperties": false
 }
-

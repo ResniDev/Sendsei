@@ -1,21 +1,22 @@
 .hero {
   position: relative;
-  height: 100svh;
-  min-height: 720px;
+  /* Reserve the complete sticky scene before hydration so an early mobile
+     swipe cannot move beyond the hero before its scroll handler is ready. */
+  height: calc(max(100dvh, 720px) + 145svh);
   color: #f7f3e9;
   background: #8b6542;
   isolation: isolate;
 }
 
 .hero[data-motion="enabled"] {
-  height: 245svh;
+  height: calc(max(100dvh, 720px) + 145svh);
 }
 
 .sticky {
   position: sticky;
   top: 0;
   width: 100%;
-  height: 100svh;
+  height: 100dvh;
   min-height: 720px;
   overflow: hidden;
   background: #8b6542;
@@ -523,8 +524,10 @@
 }
 
 @media (max-width: 700px) {
-  .hero { min-height: 680px; }
-  .hero[data-motion="enabled"] { height: 195svh; }
+  .hero,
+  .hero[data-motion="enabled"] {
+    height: calc(max(100dvh, 680px) + 95svh);
+  }
   .sticky { min-height: 680px; }
   .wallMedia { transform-origin: 50% 44%; }
   .wallVignette {

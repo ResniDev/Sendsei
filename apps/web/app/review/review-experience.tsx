@@ -1,6 +1,6 @@
 "use client";
 
-import type { AttemptKind, CvEvidence, Review } from "@sendsei/contracts";
+import type { Attempt, AttemptKind, CvEvidence, Review } from "@sendsei/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DivergenceCard } from "./panels/divergence-card";
 import { KeyMoments, type KeyMomentCard } from "./panels/key-moments";
@@ -55,7 +55,12 @@ export function ReviewExperience({
   reviewStatus?: ReviewStatus | null;
 }) {
   const failed = evidence.attempts.failed;
-  const reference = evidence.attempts.reference;
+  // The contract now allows a standalone (single-attempt) analysis with no
+  // reference send. This comparison UI assumes a reference, so fall back to the
+  // failed attempt to stay type-safe; a true single-attempt layout is Phase 3
+  // work. The baked demo always carries a reference, so it renders correctly.
+  const reference = evidence.attempts.reference ?? failed;
+  const attemptFor = (kind: AttemptKind): Attempt => (kind === "failed" ? failed : reference);
 
   const indexes = useMemo(
     () => ({
@@ -228,7 +233,7 @@ export function ReviewExperience({
 
       <div className="stage-pair">
         {(["failed", "reference"] as AttemptKind[]).map((kind) => {
-          const attempt = evidence.attempts[kind];
+          const attempt = attemptFor(kind);
           const player = players[kind];
           const phase = phaseAt(indexes[kind], player.timeMs);
           const contacts = contactsAt(indexes[kind], player.timeMs);
@@ -263,7 +268,7 @@ export function ReviewExperience({
         </button>
         <span>{formatTime(players[focus].timeMs)}</span>
         <span className="control-spacer" />
-        <span>{formatTime(analysisSpan(evidence.attempts[focus]))}</span>
+        <span>{formatTime(analysisSpan(attemptFor(focus)))}</span>
 
         <div className="sync-toggle" role="group" aria-label="Clip synchronisation">
           <button
@@ -303,7 +308,7 @@ export function ReviewExperience({
       )}
 
       {(["failed", "reference"] as AttemptKind[]).map((kind) => {
-        const attempt = evidence.attempts[kind];
+        const attempt = attemptFor(kind);
         const player = players[kind];
         return (
           <section key={kind} className="timeline-block" aria-label={`${kind} timeline`}>

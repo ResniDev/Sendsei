@@ -82,29 +82,34 @@ abstained (low/insufficient phases and flags, non-confirmed contacts) plus
 documented dataset gaps — grounding for when the GPT reviewer must qualify
 rather than interpret.
 
-## Worker (ANALYSIS_PIPELINE_URL)
+## Legacy local fixture worker
 
-Local implementation of the `analysis-job.schema.json` contract that
-`apps/web` forwards to. FFmpeg must be on PATH.
+`worker.app` is retained for local fixture and review-reel development. It is
+comparison-only, implements the older v0.1 request surface, and is **not** a
+compatible production `ANALYSIS_PIPELINE_URL`. Production uses
+`infra/modal_app.py`, which runs this repository's Gabo CV pipeline against the
+current v0.2 contract and supports standalone or comparison analysis.
+
+For legacy fixture development only, FFmpeg must be on PATH:
 
 ```powershell
 .venv\Scripts\python.exe -m uvicorn worker.app:app --port 8787
 ```
 
-Point the web app at it with `ANALYSIS_PIPELINE_URL=http://127.0.0.1:8787`.
 Endpoints: `POST /v1/analysis/jobs`, `PUT /v1/analysis/uploads/{asset}`,
 `POST /v1/analysis/jobs/{id}/uploads-complete`, `GET /v1/analysis/jobs/{id}`,
 `GET .../result`, plus frame/video serving for the review UI, and
 `GET .../review-reel.mp4` (lazily rendered + cached; **proposed** addition to
 the analysis-job contract, pending partner sign-off). Optional env:
 `ANALYSIS_PIPELINE_TOKEN` (bearer auth), `REVIEW_URL` (web /api/reviews for the
-GPT-grounded review; a labeled deterministic stub is used when unset),
+model-grounded review), `REVIEW_SERVICE_TOKEN` (matching internal bearer token;
+a labeled deterministic stub is used when either review setting is unset),
 `HOLDS_PATH`, `WORKER_PUBLIC_URL`.
 
 ## Contract
 
 `contracts.py` is a pydantic **mirror** of the shared `cv_evidence.json` schema
-(source of truth: `packages/contracts/`, partner-owned, v0.1.0 pending freeze).
+(source of truth: `packages/contracts/`, v0.2.0).
 Sanity-check it with:
 
 ```powershell

@@ -6,6 +6,7 @@ import demoReview from "@sendsei/fixtures/demo/review.json";
 import type { CvEvidence, Review } from "@sendsei/contracts";
 import { validateReviewReferences } from "@sendsei/contracts";
 import { AppHeader } from "../components/AppHeader";
+import { requirePageUser } from "@/lib/auth/session";
 import { JobReviewLoader } from "./job-review-loader";
 import { ReviewExperience } from "./review-experience";
 
@@ -40,6 +41,7 @@ export default async function ReviewPage({
   const { job_id: jobId } = await searchParams;
   if (jobId) {
     if (!/^[A-Za-z0-9_-]{6,128}$/.test(jobId)) throw new Error("Invalid analysis job ID.");
+    await requirePageUser(`/review?job_id=${encodeURIComponent(jobId)}`);
     return <main className="review-page"><AppHeader compact /><JobReviewLoader jobId={jobId} /></main>;
   }
 

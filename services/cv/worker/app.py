@@ -1,4 +1,7 @@
-"""FastAPI analysis worker — the service behind ANALYSIS_PIPELINE_URL.
+"""Legacy local fixture worker for the older comparison-only contract.
+
+Production analysis is implemented by ``infra/modal_app.py``. This worker is
+kept for deterministic local pipeline and review-reel development only.
 
 Run from services/cv:
     .venv\\Scripts\\python.exe -m uvicorn worker.app:app --port 8787
@@ -10,6 +13,8 @@ Environment:
     REVIEW_URL               web endpoint that turns evidence into a grounded
                              review (apps/web /api/reviews). Unset means no
                              review at all, which fails the job by default.
+    REVIEW_SERVICE_TOKEN     bearer token required by the internal review URL;
+                             unset is treated the same as an unset REVIEW_URL.
     REVIEW_REQUIRED          "0" lets a job succeed with a stubbed review; the
                              result is then marked [UNREVIEWED]. Default "1".
     HOLDS_PATH               manual hold map. Omit to derive holds from limb
@@ -415,17 +420,20 @@ def _grounded_review(doc: dict, job_id: str) -> tuple[dict, dict]:
     status = {"source": "stub", "attempted": False, "error": None,
               "http_status": None, "model": None}
     review_url = os.environ.get("REVIEW_URL")
-    if not review_url:
-        status["error"] = "REVIEW_URL is not set; the grounded reviewer was never called."
+    review_token = os.environ.get("REVIEW_SERVICE_TOKEN")
+    if not review_url or not review_token:
+        status["error"] = ("REVIEW_URL and REVIEW_SERVICE_TOKEN must both be set; "
+                           "the grounded reviewer was never called.")
         return _stub_review(doc), status
 
     status["attempted"] = True
-    # session_id is required by apps/web /api/reviews; job ids already satisfy
-    # its ^[A-Za-z0-9_-]{8,128}$ guard.
-    body = json.dumps({"evidence": doc, "session_id": job_id}).encode()
+    # apps/web /api/reviews requires both the job_id (its ^[A-Za-z0-9_-]{6,128}$
+    # guard, which job ids already satisfy) and the internal bearer token.
+    body = json.dumps({"job_id": job_id, "evidence": doc}).encode()
     req = urllib.request.Request(
         review_url, data=body,
-        headers={"Content-Type": "application/json"}, method="POST")
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {review_token}"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             payload = json.loads(resp.read())

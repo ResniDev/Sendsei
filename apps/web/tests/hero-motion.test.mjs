@@ -90,6 +90,18 @@ test("locks independent final-logo defaults for desktop and mobile", () => {
   assert.match(component, /mobile:\s*\{\s*x:\s*12\.604857181789871,\s*y:\s*37\.96363550573425,\s*scale:\s*1\.5500000000000005/);
 });
 
+test("server-renders the hero at its first frame without flashing the completed logo", () => {
+  const component = readFileSync(new URL("../app/components/ScrollHero.tsx", import.meta.url), "utf8");
+  const initialStyle = component.match(/aria-labelledby="home-hero-title"\s*style=\{\{([\s\S]*?)\}\s*as HeroStyle\}/)?.[1] ?? "";
+
+  assert.match(initialStyle, /"--wall-gray-opacity":\s*0/);
+  assert.match(initialStyle, /"--wall-scale":\s*1/);
+  assert.match(initialStyle, /"--logo-lock-opacity":\s*0/);
+  assert.match(initialStyle, /"--route-highlight":\s*0/);
+  assert.match(initialStyle, /"--analysis-glow-opacity":\s*0/);
+  assert.match(initialStyle, /"--progress":\s*0/);
+});
+
 test("clamps hero progress and lands every hold exactly on the logo", () => {
   assert.equal(clamp01(-1), 0);
   assert.equal(clamp01(2), 1);
@@ -120,6 +132,26 @@ test("reduced-motion CSS removes the oversized scroll scene", () => {
   assert.match(css, /\.analysisShader\s*\{\s*display:\s*none/);
 });
 
+test("the sticky hero follows the dynamic mobile viewport without exposing its fallback", () => {
+  const css = readFileSync(new URL("../app/components/ScrollHero.module.css", import.meta.url), "utf8");
+  const stickyBlock = css.match(/\.sticky\s*\{([^}]*)\}/)?.[1] ?? "";
+
+  assert.match(stickyBlock, /height:\s*100dvh/);
+  assert.doesNotMatch(stickyBlock, /height:\s*100svh/);
+});
+
+test("reserves the complete scroll scene before hydration and measures travel against the sticky panel", () => {
+  const component = readFileSync(new URL("../app/components/ScrollHero.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../app/components/ScrollHero.module.css", import.meta.url), "utf8");
+  const heroBlock = css.match(/\.hero\s*\{([^}]*)\}/)?.[1] ?? "";
+  const mobileBlock = css.match(/@media \(max-width: 700px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+
+  assert.match(heroBlock, /height:\s*calc\(max\(100dvh,\s*720px\)\s*\+\s*145svh\)/);
+  assert.match(mobileBlock, /height:\s*calc\(max\(100dvh,\s*680px\)\s*\+\s*95svh\)/);
+  assert.match(component, /hero\.offsetHeight\s*-\s*sticky\.offsetHeight/);
+  assert.match(component, /targetProgress\s*===\s*0\s*\|\|\s*targetProgress\s*===\s*1/);
+});
+
 test("analysis aura precedes the grayscale sweep and blue-route reveal", () => {
   const component = readFileSync(new URL("../app/components/ScrollHero.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../app/components/ScrollHero.module.css", import.meta.url), "utf8");
@@ -129,8 +161,8 @@ test("analysis aura precedes the grayscale sweep and blue-route reveal", () => {
   assert.match(component, /routeReveal\s*=\s*smoothstep\(\.49,\s*\.62,\s*progress\)/);
   assert.match(component, /routeGray\s*=\s*grayProgress\s*\*\s*\(1\s*-\s*routeReveal\)/);
   assert.match(component, /assemblyProgress\s*=\s*\.28\s*\+\s*smoothstep\(\.66,\s*\.96,\s*progress\)\s*\*\s*\.54/);
-  assert.match(css, /height:\s*245svh/);
-  assert.match(css, /height:\s*195svh/);
+  assert.match(css, /max\(100dvh,\s*720px\)\s*\+\s*145svh/);
+  assert.match(css, /max\(100dvh,\s*680px\)\s*\+\s*95svh/);
   assert.match(component, /<PulsingBorder/);
   assert.match(component, /roundness=\{0\}/);
   assert.match(css, /@keyframes\s+analysisShaderBreath/);

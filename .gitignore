@@ -12,6 +12,11 @@ coverage/
 .DS_Store
 apps/web/.git-starter-backup/
 
+# Local Codex/agent tooling and package caches
+.agents/
+.npm-cache/
+skills-lock.json
+
 # Python (services/cv)
 __pycache__/
 *.py[cod]
@@ -39,3 +44,6 @@ services/cv/spike/*.jpg
 services/cv/spike/*.png
 services/cv/spike/*.landmarks.json
 Thumbs.db
+
+# Separate local Remotion showcase workspace; not part of the product runtime
+apps/video/

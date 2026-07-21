@@ -51,6 +51,8 @@ Updated: 2026-07-20
 - Nothing in `infra/` (Modal, R2, Supabase) is deployed. The local worker plus
   the baked demo cover the judging path.
 
+The legacy `services/cv/worker/app.py` server is comparison-only and implements the older request surface. It remains useful for fixtures and review-reel development, but it is not a production `ANALYSIS_PIPELINE_URL`.
+
 ## Waiting on shared decisions
 
 - Sign-off on the demo pivot (`GABO_PLAN.md:36`).

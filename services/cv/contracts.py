@@ -1,4 +1,4 @@
-"""Pydantic mirror of the shared analysis contract (cv_evidence.json v0.1.0).
+"""Pydantic mirror of the shared analysis contract (cv_evidence.json v0.2.0).
 
 MIRROR ONLY — sources of truth (partner-owned):
   packages/contracts/schemas/cv-evidence.schema.json   (frozen structure)
@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-CONTRACT_VERSION = "0.1.0"
+CONTRACT_VERSION = "0.2.0"
 
 # Every model below forbids extra keys. Pydantic's default is to ignore them,
 # which is how `flags`, `key_moments`, `established`, `released`,
@@ -34,8 +34,9 @@ Limb = Literal["left_hand", "right_hand", "left_foot", "right_foot"]
 # Fixture uses confirmed/ambiguous; the plan docs also name candidate/uncertain.
 # To be settled with partner at the next contract sync.
 ContactStatus = Literal["confirmed", "ambiguous", "candidate", "uncertain"]
-HoldRole = Literal["start", "finish", "hand", "foot", "mixed"]
+HoldRole = Literal["start", "finish", "hand", "foot", "mixed", "unknown"]
 AttemptKind = Literal["failed", "reference"]
+PhaseFlagKind = Literal["crux_candidate", "regrab", "high_sway", "long_dwell", "quick_execution", "low_visibility"]
 
 # Pipeline-side mapping: MediaPipe 33-landmark indices -> the named points the
 # frontend fixture renders. Composite points average their source landmarks.
@@ -62,6 +63,8 @@ class Route(BaseModel):
     id: str
     name: str
     holds: list[Hold] = Field(min_length=1)
+    color_filter: Optional[dict[str, Any]] = None
+    graph: Optional[dict[str, Any]] = None
 
 
 class Contact(BaseModel):
