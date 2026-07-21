@@ -9,7 +9,7 @@ export async function AppHeader({ compact = false, overlay = false }: { compact?
         <span className="brand-mark">S</span><span>Sendsei</span>
       </Link>
       <nav aria-label="Primary navigation">
-        <Link href="/review">Sample review</Link>
+        <Link href="/review">AI game review</Link>
         {user ? (
           <>
             <Link className="nav-cta" href="/analyze">Analyze on your phone</Link>

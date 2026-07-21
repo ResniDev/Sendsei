@@ -1,6 +1,7 @@
 "use client";
 
 import type { AttemptKind, CvEvidence, LandmarkFrame, Phase, Point, Review } from "@sendsei/contracts";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { alignedTime } from "@/lib/analysis/timeline-alignment";
 import { projectedCenterOfMass, type Point2D } from "@/lib/analysis/pose-biomechanics";
@@ -33,6 +34,10 @@ function formatMetricValue(value: number, unit: string) {
   if (unit === "degrees") return `${value.toFixed(1)}°`;
   if (unit === "ratio") return value.toFixed(2);
   return value.toFixed(3);
+}
+
+function humanize(value: string) {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function findPhase(phases: Phase[], time: number) {
@@ -153,16 +158,41 @@ function ReviewStage({
   );
 }
 
-export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; review: Review }) {
-  const duration = evidence.attempts.failed.duration_ms;
+interface ReviewMeta {
+  provider?: string;
+  model?: string;
+  usage?: { inputTokens?: number; outputTokens?: number; reasoningTokens?: number };
+}
+
+interface MediaOverrides {
+  routeName?: string;
+  videos?: Partial<Record<AttemptKind, string>>;
+  frames?: Record<string, string>;
+}
+
+export function ReviewExperience({
+  evidence,
+  review,
+  reviewMeta,
+  mediaOverrides,
+}: {
+  evidence: CvEvidence;
+  review: Review;
+  reviewMeta?: ReviewMeta;
+  mediaOverrides?: MediaOverrides;
+}) {
+  const sourceDuration = evidence.attempts.failed.duration_ms;
+  const duration = evidence.attempts.failed.analysis_end_ms ?? sourceDuration;
   const reference = evidence.attempts.reference;
   const standalone = review.analysis_mode === "standalone" || !reference;
   const failedVideoRef = useRef<HTMLVideoElement>(null);
   const referenceVideoRef = useRef<HTMLVideoElement>(null);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const hasRealVideos = playableVideoUrl(evidence.attempts.failed.video_url)
-    && (standalone || Boolean(reference && playableVideoUrl(reference.video_url)));
+  const failedVideoUrl = mediaOverrides?.videos?.failed ?? evidence.attempts.failed.video_url;
+  const referenceVideoUrl = mediaOverrides?.videos?.reference ?? reference?.video_url ?? "";
+  const hasRealVideos = playableVideoUrl(failedVideoUrl)
+    && (standalone || Boolean(reference && playableVideoUrl(referenceVideoUrl)));
   const referenceTime = reference ? alignedTime(
     time,
     duration,
@@ -214,6 +244,10 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
     if (!failedVideo) return;
     const current = Math.min(duration, Math.round(failedVideo.currentTime * 1000));
     setTime(current);
+    if (failedVideo.currentTime * 1000 >= duration) {
+      failedVideo.pause();
+      setPlaying(false);
+    }
     if (referenceVideo) {
       const mapped = reference ? alignedTime(
         current,
@@ -229,38 +263,69 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
   const failedPhase = useMemo(() => findPhase(evidence.attempts.failed.phases, time), [evidence, time]);
   const referencePhase = useMemo(() => reference ? findPhase(reference.phases, referenceTime) : null, [reference, referenceTime]);
   const qualityReason = failedPhase.low_quality_reasons[0];
-  const biomechanics = failedPhase.metrics.filter((metric) => (
-    metric.unit === "degrees"
-    || /mass-center|support|balance|moment-arm|hip travel|wrist span/i.test(metric.label)
-  )).slice(0, 10);
+  const biomechanics = failedPhase.metrics;
   const divergenceTime = evidence.evidence_frames.find((frame) =>
     frame.frame_id === review.first_divergence.failed_frame_id)?.time_ms ?? 0;
   const moveAnalysis = useMemo(
     () => buildMoveAnalysis(evidence.attempts.failed.phases, review),
     [evidence.attempts.failed.phases, review],
   );
+  const activeMove = moveAnalysis.find((move) => move.phaseId === failedPhase.phase_id) ?? moveAnalysis[0];
+  const activeMark = review.timeline_marks.find((mark) => mark.phase_id === failedPhase.phase_id);
+  const activeFlags = failedPhase.flags ?? [];
+  const activeFrame = evidence.evidence_frames
+    .filter((frame) => frame.attempt === "failed" && frame.phase_id === failedPhase.phase_id)
+    .sort((left, right) => Math.abs(left.time_ms - time) - Math.abs(right.time_ms - time))[0];
+  const allMetrics = evidence.attempts.failed.phases.flatMap((phase) => phase.metrics);
+  const allFlags = evidence.attempts.failed.phases.flatMap((phase) => phase.flags ?? []);
+  const allContacts = evidence.attempts.failed.phases.flatMap((phase) => phase.contacts);
+  const citedMetricIds = new Set([
+    ...review.first_divergence.metric_ids,
+    ...review.timeline_marks.flatMap((mark) => mark.metric_ids),
+  ]);
+  const coveredPhases = new Set(review.timeline_marks.map((mark) => mark.phase_id));
+  const coveragePercent = allMetrics.length
+    ? Math.round(allMetrics.filter((metric) => citedMetricIds.has(metric.id)).length / allMetrics.length * 100)
+    : 100;
+  const engineName = reviewMeta?.model?.replaceAll("-", " ") ?? "DeepSeek V4 Flash";
+  const displayRouteName = mediaOverrides?.routeName ?? evidence.route.name;
+  const observedHoldSequence = Array.from(new Set(
+    evidence.attempts.failed.phases.flatMap((phase) => phase.contacts.map((contact) => contact.hold_id)),
+  ));
 
   return (
     <div className="review-shell shell">
-      <header className="review-heading">
-        <div><p className="eyebrow">{standalone ? "Single-attempt game review" : hasRealVideos ? "Comparison game review" : "Sample game review"}</p><h1>{evidence.route.name}</h1></div>
-        <div className="review-status"><span className="quality-dot" /> Evidence quality: <strong>{review.first_divergence.evidence_quality}</strong></div>
+      <header className="review-heading engine-heading">
+        <div><p className="eyebrow">Sendsei AI game review</p><h1>{displayRouteName}</h1><p className="review-subtitle">Real video · Gabo CV {evidence.pipeline_version} · grounded by {engineName}</p></div>
+        <div className="review-status"><span className="quality-dot" /> Evidence quality <strong>{review.first_divergence.evidence_quality}</strong></div>
       </header>
-      <div className={`stage-pair ${standalone ? "standalone-stage" : ""}`}>
-        <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} graph={evidence.route.graph} time={time} videoUrl={evidence.attempts.failed.video_url} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} standalone={standalone} />
-        {reference && referencePhase && <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} graph={evidence.route.graph} time={referenceTime} videoUrl={reference.video_url} videoRef={referenceVideoRef} />}
-      </div>
-      <div className="player-controls">
-        <button className="play-button" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause comparison" : "Play comparison"}>{playing ? "Ⅱ" : "▶"}</button>
-        <span>{formatTime(time)}</span>
-        <input aria-label="Comparison timeline" type="range" min="0" max={duration} step="100" value={time} onChange={(event) => { setPlaying(false); seek(Number(event.target.value)); }} />
-        <span>{formatTime(duration)}</span>
-        <button className="jump-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>{standalone ? "Jump to key moment" : "Jump to divergence"}</button>
-      </div>
+      <section className="engine-stats" aria-label="Analysis coverage">
+        <article><span>Analyzed timeline</span><strong>{(duration / 1000).toFixed(1)}s</strong><small>top-out bounded</small></article>
+        <article><span>Move phases</span><strong>{evidence.attempts.failed.phases.length}</strong><small>{coveredPhases.size} explained by AI</small></article>
+        <article><span>Measurements</span><strong>{allMetrics.length}</strong><small>{coveragePercent}% cited by AI</small></article>
+        <article><span>Contact states</span><strong>{allContacts.length}</strong><small>{observedHoldSequence.length} route holds</small></article>
+        <article><span>CV signals</span><strong>{allFlags.length}</strong><small>{evidence.evidence_frames.length} evidence frames</small></article>
+      </section>
+
+      <div className="analysis-cockpit">
+        <div className="analysis-board">
+          <div className={`stage-pair ${standalone ? "standalone-stage" : ""}`}>
+            <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} graph={evidence.route.graph} time={time} videoUrl={failedVideoUrl} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} standalone={standalone} />
+            {reference && referencePhase && <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} graph={evidence.route.graph} time={referenceTime} videoUrl={referenceVideoUrl} videoRef={referenceVideoRef} />}
+          </div>
+          <div className="player-controls">
+            <button className="play-button" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause comparison" : "Play comparison"}>{playing ? "Ⅱ" : "▶"}</button>
+            <span>{formatTime(time)}</span>
+            <input aria-label="Analyzed timeline" type="range" min="0" max={duration} step="100" value={time} onChange={(event) => { setPlaying(false); seek(Number(event.target.value)); }} />
+            <span>{formatTime(duration)}</span>
+            <button className="jump-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>{standalone ? "Jump to key moment" : "Jump to divergence"}</button>
+          </div>
+          <div className="analysis-boundary"><span>Analyzed window</span><strong>0:00–{formatTime(duration)}</strong><small>{((sourceDuration - duration) / 1000).toFixed(1)}s descent excluded</small></div>
+        </div>
       <section className="move-review" aria-label="Move-by-move analysis">
         <div className="move-review-heading">
-          <div><p className="eyebrow">Move review</p><h2>Where the attempt changed.</h2></div>
-          <p>Deterministic CV signals plus grounded review. Symbols describe evidence—not a climbing grade or success score.</p>
+          <div><p className="eyebrow">AI analysis engine</p><h2>{engineName}</h2></div>
+          <p>Grounded in all {allMetrics.length} measurements across {evidence.attempts.failed.phases.length} phases. Symbols classify evidence—not difficulty or send probability.</p>
         </div>
         <div className="evaluation-track" aria-hidden="true">
           {moveAnalysis.map((move) => (
@@ -285,8 +350,46 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
             </button>
           ))}
         </div>
+        <section className={`engine-phase-detail verdict-${activeMove.verdict}`} aria-live="polite">
+          <div className="engine-phase-title">
+            <span className="move-verdict" aria-hidden="true">{activeMove.symbol}</span>
+            <div><small>{activeMove.verdictLabel} · {failedPhase.phase_id}</small><h3>{failedPhase.label}</h3></div>
+            <time>{formatTime(failedPhase.start_ms)}–{formatTime(failedPhase.end_ms)}</time>
+          </div>
+          <p className="engine-note">{activeMark?.note ?? activeMove.note}</p>
+          <div className="signal-groups">
+            <div><span>Active contacts</span><p>{failedPhase.contacts.length ? failedPhase.contacts.map((contact) => `${humanize(contact.limb)} · ${contact.hold_id} · ${Math.round(contact.confidence * 100)}%`).join(" / ") : "No stable contact classified"}</p></div>
+            <div><span>CV flags</span><p>{activeFlags.length ? activeFlags.map((flag) => humanize(flag.kind)).join(" · ") : "No unusual signal"}</p></div>
+          </div>
+          <div className="engine-metrics">
+            {failedPhase.metrics.map((metric) => (
+              <article key={metric.id} className={citedMetricIds.has(metric.id) ? "cited" : ""}>
+                <span>{metric.label}</span><strong>{formatMetricValue(metric.value, metric.unit)}</strong><small>{citedMetricIds.has(metric.id) ? "AI cited" : "CV measured"}</small>
+              </article>
+            ))}
+          </div>
+          {activeFrame && (
+            <button className="active-frame" type="button" onClick={() => { setPlaying(false); seek(activeFrame.time_ms); }}>
+              <Image unoptimized width={320} height={180} src={mediaOverrides?.frames?.[activeFrame.frame_id] ?? activeFrame.image_url} alt={activeFrame.caption} />
+              <span><strong>{activeFrame.frame_id}</strong>{activeFrame.caption}</span>
+            </button>
+          )}
+        </section>
       </section>
+      </div>
       {qualityReason && <div className="evidence-warning"><strong>Evidence note</strong><span>{qualityReason}</span></div>}
+
+      <section className="evidence-gallery" aria-label="Selected evidence frames">
+        <div className="evidence-gallery-heading"><div><p className="eyebrow">Evidence filmstrip</p><h2>Eight frames behind the engine call.</h2></div><p>Select a frame to seek the analyzed video. These stills are selected by Gabo CV, not by DeepSeek.</p></div>
+        <div className="evidence-frame-strip">
+          {evidence.evidence_frames.filter((frame) => frame.attempt === "failed").map((frame) => (
+            <button key={frame.frame_id} type="button" onClick={() => { setPlaying(false); seek(frame.time_ms); }} className={failedPhase.phase_id === frame.phase_id ? "active" : ""}>
+              <Image unoptimized loading="lazy" width={640} height={360} src={mediaOverrides?.frames?.[frame.frame_id] ?? frame.image_url} alt={frame.caption} />
+              <span><strong>{frame.phase_id} · {formatTime(frame.time_ms)}</strong><small>{frame.caption}</small></span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       {evidence.route.color_filter && (
         <section className="route-plan-panel" aria-label="Color-locked route and plausible beta">
@@ -294,8 +397,8 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
             <span className="route-color-chip" style={{ backgroundColor: evidence.route.color_filter.display_hex }} />
             <div><p className="eyebrow">Confirmed color-locked route</p><h2>{evidence.route.holds.length} holds drive this analysis.</h2></div>
           </div>
-          {evidence.route.graph?.suggested.source === "unavailable" ? (
-            <p>Visible pose scale was insufficient for a route suggestion. Confirmed-hold contact analysis remains available.</p>
+          {!evidence.route.graph || evidence.route.graph.suggested.source === "unavailable" ? (
+            <p><strong>Observed contact sequence:</strong> {observedHoldSequence.join(" → ")}. No optimal beta is claimed without a confirmed reference attempt.</p>
           ) : (
             <>
               <p><strong>{evidence.route.graph?.suggested.source === "reference_observed" ? "Successful reference sequence" : "Plausible 2D sequence"}:</strong> {evidence.route.graph?.suggested.hold_ids.join(" → ") || "No complete sequence found"}</p>
@@ -307,10 +410,10 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
       )}
 
       {biomechanics.length > 0 && (
-        <section className="biomechanics-panel" aria-label="Visible 2D biomechanics for the current phase">
+        <section className="biomechanics-panel" aria-label="Measurements for the current phase">
           <div className="biomechanics-heading">
-            <div><p className="eyebrow">Current phase · 2D biomechanics</p><h2>Measured on the image, not inferred as force.</h2></div>
-            <p>Negative balance margin means the projected mass-center proxy sits outside the horizontal candidate-contact span. Moment arm is normalized—not torque.</p>
+            <div><p className="eyebrow">Current phase · Complete measurements</p><h2>{failedPhase.phase_id} exposes every CV metric.</h2></div>
+            <p>Durations, pauses, drift, sway, and regrabs come from the deterministic pipeline. They are image-plane proxies—not force or definitive cause.</p>
           </div>
           <div className="biomechanics-grid">
             {biomechanics.map((metric) => (
@@ -330,6 +433,7 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
           <h2>{review.summary}</h2>
           <div className="claim observed"><span>Observed</span><p>{review.first_divergence.observation}</p></div>
           <div className="claim inferred"><span>Inferred</span><p>{review.first_divergence.inference}</p></div>
+          <div className="alternatives"><span>Other plausible explanations</span><ul>{review.first_divergence.alternative_explanations.map((alternative) => <li key={alternative}>{alternative}</li>)}</ul></div>
           <button className="text-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>View evidence frames →</button>
         </article>
         <aside className="cue-card">

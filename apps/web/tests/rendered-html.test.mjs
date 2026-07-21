@@ -28,11 +28,13 @@ test("renders the Sendsei landing page from the production Next runtime", async 
   assert.doesNotMatch(html, /codex-preview|SkeletonPreview|react-loading-skeleton/);
 });
 
-test("renders a validated sample review from the production Next runtime", async () => {
+test("renders the validated real-video AI review from the production Next runtime", async () => {
   const response = await render("/review");
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /Sample Game Review/);
-  assert.match(html, /First divergence/);
-  assert.match(html, /Settle over the right foot/);
+  assert.match(html, /AI Game Review/);
+  assert.match(html, /Access the Inaccessible/);
+  assert.match(html, /DeepSeek V4 Flash/i);
+  assert.match(html, /focus on planting your feet/);
+  assert.doesNotMatch(html, /North Wall|Lime V4|Sample game review/i);
 });

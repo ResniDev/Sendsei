@@ -20,6 +20,7 @@ cd services\cv
 py -3.12 -m venv .venv         # MediaPipe needs Python <= 3.12 (NOT the default 3.14)
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+pip install -e .             # expose sendsei_cv for tests and local imports
 python spike\download_model.py # Pose Landmarker Heavy (~30 MB)
 ```
 
@@ -57,6 +58,30 @@ analysis (`data/wall_dwell.png` shows the clusters over the wall frame) and is
 The document carries `pipeline_version` and `evidence_hash` (sha256 of its
 canonical JSON, hash field excluded) so a demo artifact can be traced to the
 exact pipeline output that produced it.
+
+## Current local v0.2 path (no R2)
+
+Run the same normalization, MediaPipe, contact, phase, metric, evidence-frame,
+and v0.2 adapter code used by the Modal worker directly against local files:
+
+```powershell
+.venv\Scripts\python.exe run_local.py C:\path\attempt.mp4 `
+    --route-map C:\path\route-map.json --out out\local
+```
+
+Add `--reference C:\path\successful.mp4` for comparison mode. The route map is
+required because contact IDs are only meaningful against user-confirmed hold
+polygons. This command deliberately bypasses R2 and does not make the legacy
+v0.1 worker a production-compatible `ANALYSIS_PIPELINE_URL`.
+
+To request the configured grounded review without Supabase persistence, run:
+
+```powershell
+cd ..\..\apps\web
+node --env-file=.env.local --experimental-strip-types scripts\review-local.ts `
+    ..\..\services\cv\out\local\cv_evidence.json `
+    ..\..\services\cv\out\local\result.json
+```
 
 ## Review reel
 

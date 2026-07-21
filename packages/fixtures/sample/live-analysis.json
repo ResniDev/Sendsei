@@ -1,0 +1,1159 @@
+{
+  "contract_version": "0.2.0",
+  "job_id": "local_1784675593416",
+  "generated_at": "2026-07-21T23:13:26.854Z",
+  "evidence": {
+    "attempts": {
+      "failed": {
+        "analysis_end_ms": 9500,
+        "duration_ms": 17500,
+        "key_moments": [
+          {
+            "formula": "ranked by fixed flag-kind priority, ties by earliest time",
+            "kind": "crux_candidate",
+            "phase_id": "P2",
+            "rank": 1,
+            "time_ms": 1333
+          },
+          {
+            "formula": "ranked by fixed flag-kind priority, ties by earliest time",
+            "kind": "regrab",
+            "phase_id": "P5",
+            "rank": 2,
+            "time_ms": 8500
+          },
+          {
+            "formula": "ranked by fixed flag-kind priority, ties by earliest time",
+            "kind": "high_sway",
+            "phase_id": "P2",
+            "rank": 3,
+            "time_ms": 1333
+          }
+        ],
+        "phases": [
+          {
+            "contacts": [
+              {
+                "confidence": 0.88,
+                "hold_id": "LONG-H1",
+                "limb": "left_hand",
+                "status": "confirmed"
+              }
+            ],
+            "end_ms": 1333,
+            "established": [],
+            "evidence_quality": "medium",
+            "flags": [],
+            "label": "Establish",
+            "landmarks": [
+              {
+                "points": {
+                  "hip": {
+                    "visibility": 1,
+                    "x": 0.8616,
+                    "y": 0.7653
+                  },
+                  "left_foot": {
+                    "visibility": 0.42,
+                    "x": 0.8419,
+                    "y": 0.963
+                  },
+                  "left_hand": {
+                    "visibility": 0.928,
+                    "x": 0.8202,
+                    "y": 0.7682
+                  },
+                  "right_foot": {
+                    "visibility": 0.371,
+                    "x": 0.8941,
+                    "y": 1.0252
+                  },
+                  "right_hand": {
+                    "visibility": 0.076,
+                    "x": 0.8622,
+                    "y": 0.7352
+                  }
+                },
+                "time_ms": 667
+              }
+            ],
+            "low_quality_reasons": [
+              "right hand visibility below 0.5 for 41 frames",
+              "left foot visibility below 0.5 for 29 frames",
+              "right foot visibility below 0.5 for 38 frames"
+            ],
+            "metrics": [
+              {
+                "description": "Wall-clock time between the contact-state changes bounding this phase.",
+                "id": "M-F-P1-DUR",
+                "label": "Phase duration",
+                "unit": "ms",
+                "value": 1333
+              },
+              {
+                "description": "Longest interval with projected hip speed below threshold; 2D image-plane measure.",
+                "id": "M-F-P1-PAUSE",
+                "label": "Longest hip pause",
+                "unit": "ms",
+                "value": 1300
+              },
+              {
+                "description": "Net 2D displacement of the hip midpoint over the phase; not a 3D or center-of-mass measurement.",
+                "id": "M-F-P1-HIPDRIFT",
+                "label": "Projected hip displacement",
+                "unit": "normalized",
+                "value": 0.054
+              },
+              {
+                "description": "Total 2D hip path length divided by net displacement over the phase; 2D image-plane measure, only emitted when net displacement >= 0.01.",
+                "id": "M-F-P1-SWAY",
+                "label": "Hip path/displacement ratio",
+                "unit": "ratio",
+                "value": 1.32
+              }
+            ],
+            "phase_id": "P1",
+            "released": [],
+            "start_ms": 0
+          },
+          {
+            "contacts": [
+              {
+                "confidence": 0.88,
+                "hold_id": "LONG-H1",
+                "limb": "left_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.82,
+                "hold_id": "LONG-H3",
+                "limb": "right_hand",
+                "status": "confirmed"
+              }
+            ],
+            "end_ms": 4667,
+            "established": [
+              {
+                "hold_id": "LONG-H1",
+                "limb": "left_hand"
+              }
+            ],
+            "evidence_quality": "medium",
+            "flags": [
+              {
+                "evidence_quality": "medium",
+                "formula": "phase duration 3334 ms > 2.0 x median phase duration (1333 ms)",
+                "hold_ids": [],
+                "kind": "long_dwell",
+                "landmark_ids": [
+                  23,
+                  24
+                ],
+                "limbs": [],
+                "metric_ids": [
+                  "M-F-P2-DUR",
+                  "M-F-P2-PAUSE"
+                ],
+                "phase_id": "P2",
+                "quality_reasons": [
+                  "left foot visibility below 0.5 for 76 frames",
+                  "right foot visibility below 0.5 for 101 frames"
+                ],
+                "window": {
+                  "end_ms": 4667,
+                  "start_ms": 1333
+                }
+              },
+              {
+                "evidence_quality": "medium",
+                "formula": "hip path/displacement ratio 3.12 > 3.0",
+                "hold_ids": [],
+                "kind": "high_sway",
+                "landmark_ids": [
+                  23,
+                  24
+                ],
+                "limbs": [],
+                "metric_ids": [
+                  "M-F-P2-SWAY",
+                  "M-F-P2-HIPDRIFT"
+                ],
+                "phase_id": "P2",
+                "quality_reasons": [
+                  "left foot visibility below 0.5 for 76 frames",
+                  "right foot visibility below 0.5 for 101 frames"
+                ],
+                "window": {
+                  "end_ms": 4667,
+                  "start_ms": 1333
+                }
+              },
+              {
+                "evidence_quality": "medium",
+                "formula": "highest of (duration/median + readjustment count + sway/threshold) across phases; a mechanical ranking, not a difficulty claim",
+                "hold_ids": [
+                  "LONG-H1"
+                ],
+                "kind": "crux_candidate",
+                "landmark_ids": [
+                  15,
+                  19
+                ],
+                "limbs": [
+                  "left_hand"
+                ],
+                "metric_ids": [
+                  "M-F-P2-DUR",
+                  "M-F-P2-SWAY"
+                ],
+                "phase_id": "P2",
+                "quality_reasons": [
+                  "left foot visibility below 0.5 for 76 frames",
+                  "right foot visibility below 0.5 for 101 frames"
+                ],
+                "window": {
+                  "end_ms": 4667,
+                  "start_ms": 1333
+                }
+              }
+            ],
+            "label": "LH→Hold 1",
+            "landmarks": [
+              {
+                "points": {
+                  "hip": {
+                    "visibility": 0.999,
+                    "x": 0.7807,
+                    "y": 0.7731
+                  },
+                  "left_foot": {
+                    "visibility": 0.078,
+                    "x": 0.7277,
+                    "y": 0.9236
+                  },
+                  "left_hand": {
+                    "visibility": 0.834,
+                    "x": 0.7208,
+                    "y": 0.562
+                  },
+                  "right_foot": {
+                    "visibility": 0.191,
+                    "x": 0.7922,
+                    "y": 1.0111
+                  },
+                  "right_hand": {
+                    "visibility": 0.923,
+                    "x": 0.8195,
+                    "y": 0.5119
+                  }
+                },
+                "time_ms": 3000
+              }
+            ],
+            "low_quality_reasons": [
+              "left foot visibility below 0.5 for 76 frames",
+              "right foot visibility below 0.5 for 101 frames"
+            ],
+            "metrics": [
+              {
+                "description": "Wall-clock time between the contact-state changes bounding this phase.",
+                "id": "M-F-P2-DUR",
+                "label": "Phase duration",
+                "unit": "ms",
+                "value": 3334
+              },
+              {
+                "description": "Longest interval with projected hip speed below threshold; 2D image-plane measure.",
+                "id": "M-F-P2-PAUSE",
+                "label": "Longest hip pause",
+                "unit": "ms",
+                "value": 2166
+              },
+              {
+                "description": "Net 2D displacement of the hip midpoint over the phase; not a 3D or center-of-mass measurement.",
+                "id": "M-F-P2-HIPDRIFT",
+                "label": "Projected hip displacement",
+                "unit": "normalized",
+                "value": 0.058
+              },
+              {
+                "description": "Total 2D hip path length divided by net displacement over the phase; 2D image-plane measure, only emitted when net displacement >= 0.01.",
+                "id": "M-F-P2-SWAY",
+                "label": "Hip path/displacement ratio",
+                "unit": "ratio",
+                "value": 3.12
+              }
+            ],
+            "phase_id": "P2",
+            "released": [],
+            "start_ms": 1333
+          },
+          {
+            "contacts": [
+              {
+                "confidence": 0.88,
+                "hold_id": "LONG-H1",
+                "limb": "left_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.82,
+                "hold_id": "LONG-H3",
+                "limb": "right_hand",
+                "status": "confirmed"
+              }
+            ],
+            "end_ms": 5567,
+            "established": [
+              {
+                "hold_id": "LONG-H3",
+                "limb": "right_hand"
+              }
+            ],
+            "evidence_quality": "medium",
+            "flags": [],
+            "label": "RH→Hold 3",
+            "landmarks": [
+              {
+                "points": {
+                  "hip": {
+                    "visibility": 1,
+                    "x": 0.774,
+                    "y": 0.7113
+                  },
+                  "left_foot": {
+                    "visibility": 0.893,
+                    "x": 0.7347,
+                    "y": 0.9338
+                  },
+                  "left_hand": {
+                    "visibility": 0.754,
+                    "x": 0.7165,
+                    "y": 0.5588
+                  },
+                  "right_foot": {
+                    "visibility": 0.248,
+                    "x": 0.822,
+                    "y": 0.8488
+                  },
+                  "right_hand": {
+                    "visibility": 0.929,
+                    "x": 0.7763,
+                    "y": 0.3919
+                  }
+                },
+                "time_ms": 5133
+              }
+            ],
+            "low_quality_reasons": [
+              "right foot visibility below 0.5 for 28 frames"
+            ],
+            "metrics": [
+              {
+                "description": "Wall-clock time between the contact-state changes bounding this phase.",
+                "id": "M-F-P3-DUR",
+                "label": "Phase duration",
+                "unit": "ms",
+                "value": 900
+              },
+              {
+                "description": "Longest interval with projected hip speed below threshold; 2D image-plane measure.",
+                "id": "M-F-P3-PAUSE",
+                "label": "Longest hip pause",
+                "unit": "ms",
+                "value": 900
+              },
+              {
+                "description": "Net 2D displacement of the hip midpoint over the phase; not a 3D or center-of-mass measurement.",
+                "id": "M-F-P3-HIPDRIFT",
+                "label": "Projected hip displacement",
+                "unit": "normalized",
+                "value": 0.01
+              },
+              {
+                "description": "Total 2D hip path length divided by net displacement over the phase; 2D image-plane measure, only emitted when net displacement >= 0.01.",
+                "id": "M-F-P3-SWAY",
+                "label": "Hip path/displacement ratio",
+                "unit": "ratio",
+                "value": 2.57
+              }
+            ],
+            "phase_id": "P3",
+            "released": [],
+            "start_ms": 4667
+          },
+          {
+            "contacts": [
+              {
+                "confidence": 0.88,
+                "hold_id": "LONG-H1",
+                "limb": "left_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.82,
+                "hold_id": "LONG-H3",
+                "limb": "right_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.79,
+                "hold_id": "LONG-H2",
+                "limb": "left_hand",
+                "status": "candidate"
+              },
+              {
+                "confidence": 0.9,
+                "hold_id": "LONG-H3",
+                "limb": "left_hand",
+                "status": "confirmed"
+              }
+            ],
+            "end_ms": 8367,
+            "established": [
+              {
+                "hold_id": "LONG-H3",
+                "limb": "left_hand"
+              }
+            ],
+            "evidence_quality": "medium",
+            "flags": [
+              {
+                "evidence_quality": "medium",
+                "formula": "phase duration 2800 ms > 2.0 x median phase duration (1333 ms)",
+                "hold_ids": [],
+                "kind": "long_dwell",
+                "landmark_ids": [
+                  23,
+                  24
+                ],
+                "limbs": [],
+                "metric_ids": [
+                  "M-F-P4-DUR",
+                  "M-F-P4-PAUSE"
+                ],
+                "phase_id": "P4",
+                "quality_reasons": [
+                  "left hand on LONG-H2: overlap lasted 11 frames (<15)"
+                ],
+                "window": {
+                  "end_ms": 8367,
+                  "start_ms": 5567
+                }
+              }
+            ],
+            "label": "LH→Hold 3",
+            "landmarks": [],
+            "low_quality_reasons": [
+              "left hand on LONG-H2: overlap lasted 11 frames (<15)"
+            ],
+            "metrics": [
+              {
+                "description": "Wall-clock time between the contact-state changes bounding this phase.",
+                "id": "M-F-P4-DUR",
+                "label": "Phase duration",
+                "unit": "ms",
+                "value": 2800
+              },
+              {
+                "description": "Longest interval with projected hip speed below threshold; 2D image-plane measure.",
+                "id": "M-F-P4-PAUSE",
+                "label": "Longest hip pause",
+                "unit": "ms",
+                "value": 1000
+              },
+              {
+                "description": "Net 2D displacement of the hip midpoint over the phase; not a 3D or center-of-mass measurement.",
+                "id": "M-F-P4-HIPDRIFT",
+                "label": "Projected hip displacement",
+                "unit": "normalized",
+                "value": 0.085
+              },
+              {
+                "description": "Total 2D hip path length divided by net displacement over the phase; 2D image-plane measure, only emitted when net displacement >= 0.01.",
+                "id": "M-F-P4-SWAY",
+                "label": "Hip path/displacement ratio",
+                "unit": "ratio",
+                "value": 1.85
+              }
+            ],
+            "phase_id": "P4",
+            "released": [
+              {
+                "hold_id": "LONG-H1",
+                "limb": "left_hand"
+              }
+            ],
+            "start_ms": 5567
+          },
+          {
+            "contacts": [
+              {
+                "confidence": 0.82,
+                "hold_id": "LONG-H3",
+                "limb": "right_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.9,
+                "hold_id": "LONG-H3",
+                "limb": "left_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.91,
+                "hold_id": "LONG-H5",
+                "limb": "right_hand",
+                "status": "confirmed"
+              },
+              {
+                "confidence": 0.69,
+                "hold_id": "LONG-H2",
+                "limb": "left_hand",
+                "status": "candidate"
+              }
+            ],
+            "end_ms": 9500,
+            "established": [
+              {
+                "hold_id": "LONG-H5",
+                "limb": "right_hand"
+              }
+            ],
+            "evidence_quality": "medium",
+            "flags": [
+              {
+                "evidence_quality": "medium",
+                "formula": "same limb+hold overlap runs separated by <700 ms merged; flagged when merged runs > 1",
+                "hold_ids": [
+                  "LONG-H5"
+                ],
+                "kind": "regrab",
+                "landmark_ids": [
+                  16,
+                  20
+                ],
+                "limbs": [
+                  "right_hand"
+                ],
+                "metric_ids": [
+                  "M-F-P5-REGRABS",
+                  "M-F-P5-DUR"
+                ],
+                "phase_id": "P5",
+                "quality_reasons": [
+                  "left hand on LONG-H2: median speed 0.0131 above still threshold"
+                ],
+                "window": {
+                  "end_ms": 9500,
+                  "start_ms": 8500
+                }
+              }
+            ],
+            "label": "RH→Hold 5",
+            "landmarks": [
+              {
+                "points": {
+                  "hip": {
+                    "visibility": 1,
+                    "x": 0.7802,
+                    "y": 0.613
+                  },
+                  "left_foot": {
+                    "visibility": 0.818,
+                    "x": 0.6608,
+                    "y": 0.704
+                  },
+                  "left_hand": {
+                    "visibility": 0.764,
+                    "x": 0.7477,
+                    "y": 0.444
+                  },
+                  "right_foot": {
+                    "visibility": 0.807,
+                    "x": 0.8253,
+                    "y": 0.8483
+                  },
+                  "right_hand": {
+                    "visibility": 0.909,
+                    "x": 0.8231,
+                    "y": 0.2522
+                  }
+                },
+                "time_ms": 8933
+              }
+            ],
+            "low_quality_reasons": [
+              "left hand on LONG-H2: median speed 0.0131 above still threshold"
+            ],
+            "metrics": [
+              {
+                "description": "Wall-clock time between the contact-state changes bounding this phase.",
+                "id": "M-F-P5-DUR",
+                "label": "Phase duration",
+                "unit": "ms",
+                "value": 1133
+              },
+              {
+                "description": "Number of times a limb briefly left and re-established the same hold (merged overlap runs) for contacts starting in this phase.",
+                "id": "M-F-P5-REGRABS",
+                "label": "Contact readjustments",
+                "unit": "count",
+                "value": 1
+              },
+              {
+                "description": "Longest interval with projected hip speed below threshold; 2D image-plane measure.",
+                "id": "M-F-P5-PAUSE",
+                "label": "Longest hip pause",
+                "unit": "ms",
+                "value": 1133
+              },
+              {
+                "description": "Net 2D displacement of the hip midpoint over the phase; not a 3D or center-of-mass measurement.",
+                "id": "M-F-P5-HIPDRIFT",
+                "label": "Projected hip displacement",
+                "unit": "normalized",
+                "value": 0.009
+              }
+            ],
+            "phase_id": "P5",
+            "released": [
+              {
+                "hold_id": "LONG-H3",
+                "limb": "left_hand"
+              },
+              {
+                "hold_id": "LONG-H3",
+                "limb": "right_hand"
+              }
+            ],
+            "start_ms": 8367
+          }
+        ],
+        "video_url": "file:///D:/Sendsei/services/cv/out/long/failed_norm.mp4"
+      }
+    },
+    "contract_version": "0.2.0",
+    "divergence_candidates": [],
+    "evidence_frames": [
+      {
+        "attempt": "failed",
+        "caption": "Establish (medium evidence)",
+        "frame_id": "F-0020",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0020.png",
+        "phase_id": "P1",
+        "time_ms": 666,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      },
+      {
+        "attempt": "failed",
+        "caption": "LH→Hold 1 (medium evidence)",
+        "frame_id": "F-0090",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0090.png",
+        "phase_id": "P2",
+        "time_ms": 3000,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      },
+      {
+        "attempt": "failed",
+        "caption": "P2: long_dwell (medium evidence)",
+        "frame_id": "F-0040",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0040.png",
+        "phase_id": "P2",
+        "time_ms": 1333,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      },
+      {
+        "attempt": "failed",
+        "caption": "RH→Hold 3 (medium evidence)",
+        "frame_id": "F-0154",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0154.png",
+        "phase_id": "P3",
+        "time_ms": 5117,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      },
+      {
+        "attempt": "failed",
+        "caption": "LH→Hold 3 (medium evidence)",
+        "frame_id": "F-0209",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0209.png",
+        "phase_id": "P4",
+        "time_ms": 6967,
+        "visible_landmarks": []
+      },
+      {
+        "attempt": "failed",
+        "caption": "P4: long_dwell (medium evidence)",
+        "frame_id": "F-0167",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0167.png",
+        "phase_id": "P4",
+        "time_ms": 5567,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      },
+      {
+        "attempt": "failed",
+        "caption": "RH→Hold 5 (medium evidence)",
+        "frame_id": "F-0268",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0268.png",
+        "phase_id": "P5",
+        "time_ms": 8933,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      },
+      {
+        "attempt": "failed",
+        "caption": "P5: regrab right hand on LONG-H5 (medium evidence)",
+        "frame_id": "F-0255",
+        "image_url": "file:///D:/Sendsei/services/cv/out/long/evidence/frames/F-0255.png",
+        "phase_id": "P5",
+        "time_ms": 8500,
+        "visible_landmarks": [
+          "left_hand",
+          "right_hand",
+          "left_foot",
+          "right_foot",
+          "hip"
+        ]
+      }
+    ],
+    "evidence_hash": "sha256:a32712fd5c43351219bbc02365090ba3ec5c68215f1bfabba03f0d90906ba438",
+    "limitations": [
+      "All measurements are 2D image-plane observations from one fixed camera; depth, force, and definitive causality are not observable.",
+      "Standalone local analysis labels the required primary contract attempt as failed; the recording outcome was not independently verified.",
+      "The route polygons were approximated from the supplied recording for this local run and require climber confirmation before production use.",
+      "failed attempt: Analysis truncated at top-out (t=9500 ms): right hand held finish hold LONG-H5 for 1000 ms; the descent is not analyzed."
+    ],
+    "pipeline_version": "cv-0.2.0",
+    "route": {
+      "color_filter": {
+        "confirmed_at": "2026-07-21T22:00:00Z",
+        "display_hex": "#C66F63",
+        "oklab": [
+          0.62,
+          0.1,
+          0.05
+        ],
+        "strict_off_color": true,
+        "tolerance": 0.16
+      },
+      "holds": [
+        {
+          "color": {
+            "display_hex": "#C66F63",
+            "distance": 0,
+            "oklab": [
+              0.62,
+              0.1,
+              0.05
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H1",
+          "label": "Hold 1",
+          "polygon": [
+            [
+              0.704,
+              0.512
+            ],
+            [
+              0.731,
+              0.512
+            ],
+            [
+              0.731,
+              0.551
+            ],
+            [
+              0.704,
+              0.551
+            ]
+          ],
+          "role": "start",
+          "route_membership": "target_color"
+        },
+        {
+          "color": {
+            "display_hex": "#C66F63",
+            "distance": 0,
+            "oklab": [
+              0.62,
+              0.1,
+              0.05
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H2",
+          "label": "Hold 2",
+          "polygon": [
+            [
+              0.728,
+              0.384
+            ],
+            [
+              0.754,
+              0.384
+            ],
+            [
+              0.754,
+              0.423
+            ],
+            [
+              0.728,
+              0.423
+            ]
+          ],
+          "role": "start",
+          "route_membership": "target_color"
+        },
+        {
+          "color": {
+            "display_hex": "#C66F63",
+            "distance": 0,
+            "oklab": [
+              0.62,
+              0.1,
+              0.05
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H3",
+          "label": "Hold 3",
+          "polygon": [
+            [
+              0.76,
+              0.36
+            ],
+            [
+              0.785,
+              0.36
+            ],
+            [
+              0.785,
+              0.404
+            ],
+            [
+              0.76,
+              0.404
+            ]
+          ],
+          "role": "start",
+          "route_membership": "target_color"
+        },
+        {
+          "color": {
+            "display_hex": "#C66F63",
+            "distance": 0,
+            "oklab": [
+              0.62,
+              0.1,
+              0.05
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H4",
+          "label": "Hold 4",
+          "polygon": [
+            [
+              0.71,
+              0.177
+            ],
+            [
+              0.739,
+              0.177
+            ],
+            [
+              0.739,
+              0.218
+            ],
+            [
+              0.71,
+              0.218
+            ]
+          ],
+          "role": "unknown",
+          "route_membership": "target_color"
+        },
+        {
+          "color": {
+            "display_hex": "#E56F3D",
+            "distance": 0.12,
+            "oklab": [
+              0.69,
+              0.14,
+              0.1
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H5",
+          "label": "Hold 5",
+          "polygon": [
+            [
+              0.836,
+              0.116
+            ],
+            [
+              0.879,
+              0.274
+            ],
+            [
+              0.772,
+              0.266
+            ]
+          ],
+          "role": "finish",
+          "route_membership": "manual_exception"
+        },
+        {
+          "color": {
+            "display_hex": "#B85E78",
+            "distance": 0.07,
+            "oklab": [
+              0.56,
+              0.12,
+              0
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H6",
+          "label": "Hold 6",
+          "polygon": [
+            [
+              0.885,
+              0.187
+            ],
+            [
+              0.991,
+              0.187
+            ],
+            [
+              0.991,
+              0.278
+            ],
+            [
+              0.885,
+              0.278
+            ]
+          ],
+          "role": "unknown",
+          "route_membership": "target_color"
+        },
+        {
+          "color": {
+            "display_hex": "#B85E78",
+            "distance": 0.07,
+            "oklab": [
+              0.56,
+              0.12,
+              0
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H7",
+          "label": "Hold 7",
+          "polygon": [
+            [
+              0.886,
+              0.39
+            ],
+            [
+              0.96,
+              0.39
+            ],
+            [
+              0.96,
+              0.459
+            ],
+            [
+              0.886,
+              0.459
+            ]
+          ],
+          "role": "unknown",
+          "route_membership": "target_color"
+        },
+        {
+          "color": {
+            "display_hex": "#B85E78",
+            "distance": 0.07,
+            "oklab": [
+              0.56,
+              0.12,
+              0
+            ]
+          },
+          "confirmation_source": "user_confirmed",
+          "id": "LONG-H8",
+          "label": "Hold 8",
+          "polygon": [
+            [
+              0.928,
+              0.013
+            ],
+            [
+              0.963,
+              0.013
+            ],
+            [
+              0.963,
+              0.079
+            ],
+            [
+              0.928,
+              0.079
+            ]
+          ],
+          "role": "unknown",
+          "route_membership": "target_color"
+        }
+      ],
+      "id": "job-local",
+      "name": "Confirmed mobile route"
+    }
+  },
+  "review": {
+    "contract_version": "0.2.0",
+    "summary": "The climber established left hand on LONG-H1 (start), then reached right hand to LONG-H3, followed by left hand to LONG-H3 (via candidate LONG-H2), and finally right hand to finish hold LONG-H5 with a regrab. The attempt ended at the finish hold. The divergence occurred in P2, where the left hand reached to LONG-H1 but the climber exhibited a long dwell (3334 ms) and high hip sway (ratio 3.12) while both feet had low visibility, suggesting difficulty stabilizing after the first move.",
+    "first_divergence": {
+      "phase_id": "P2",
+      "failed_frame_id": "F-0040",
+      "reference_frame_id": null,
+      "observation": "In phase P2 (1333-4667 ms), left hand holds LONG-H1, right hand reaches LONG-H3, but the phase duration (3334 ms) is over 2x median with a hip pause of 2166 ms, and the hip path/displacement ratio (3.12) exceeds threshold 3.0, while left and right foot visibility are below 0.5 for extended periods.",
+      "inference": "The climber likely struggled to stabilize after the initial left-hand hold, possibly due to poor foot placement or body tension, leading to prolonged adjustment and sway. However, low foot visibility limits confidence.",
+      "evidence_quality": "medium",
+      "metric_ids": [
+        "M-F-P2-DUR",
+        "M-F-P2-PAUSE",
+        "M-F-P2-SWAY",
+        "M-F-P2-HIPDRIFT"
+      ],
+      "alternative_explanations": [
+        "Climber may have been reading the next hold or resting rather than struggling.",
+        "Low foot visibility could indicate occluded markers, not necessarily poor foot contact."
+      ]
+    },
+    "timeline_marks": [
+      {
+        "id": "TM-1",
+        "phase_id": "P1",
+        "at_ms": 667,
+        "label": "Start: left hand on LONG-H1, right hand on?",
+        "category": "inferred",
+        "note": "Establish phase. Left hand confirmed on LONG-H1 (confidence 0.88). Right hand visibility low (0.076) but contacts from later phases show it reaches LONG-H3. Both feet low visibility. Hip pause 1300 ms with drift 0.054.",
+        "metric_ids": [
+          "M-F-P1-DUR",
+          "M-F-P1-PAUSE",
+          "M-F-P1-HIPDRIFT",
+          "M-F-P1-SWAY"
+        ]
+      },
+      {
+        "id": "TM-2",
+        "phase_id": "P2",
+        "at_ms": 3000,
+        "label": "Long dwell and high sway at left hand on LONG-H1",
+        "category": "inferred",
+        "note": "Right hand established on LONG-H3. Left hand remains on LONG-H1. Phase lasts 3334 ms with hip pause 2166 ms and sway ratio 3.12. Both feet visibility below 0.5.",
+        "metric_ids": [
+          "M-F-P2-DUR",
+          "M-F-P2-PAUSE",
+          "M-F-P2-SWAY",
+          "M-F-P2-HIPDRIFT"
+        ]
+      },
+      {
+        "id": "TM-3",
+        "phase_id": "P3",
+        "at_ms": 5133,
+        "label": "Right hand reaches LONG-H3",
+        "category": "inferred",
+        "note": "Right hand moves to LONG-H3 (established). Left hand still on LONG-H1. Phase brief (900 ms) with hip pause 900 ms. Right foot visibility low.",
+        "metric_ids": [
+          "M-F-P3-DUR",
+          "M-F-P3-PAUSE",
+          "M-F-P3-HIPDRIFT",
+          "M-F-P3-SWAY"
+        ]
+      },
+      {
+        "id": "TM-4",
+        "phase_id": "P4",
+        "at_ms": 6967,
+        "label": "Left hand moves to LONG-H3 with long dwell",
+        "category": "inferred",
+        "note": "Left hand releases LONG-H1, briefly touches LONG-H2 (candidate, 11 frames overlap), then establishes on LONG-H3. Phase duration 2800 ms (long dwell flagged) with hip pause 1000 ms and drift 0.085. No landmark data.",
+        "metric_ids": [
+          "M-F-P4-DUR",
+          "M-F-P4-PAUSE",
+          "M-F-P4-HIPDRIFT",
+          "M-F-P4-SWAY"
+        ]
+      },
+      {
+        "id": "TM-5",
+        "phase_id": "P5",
+        "at_ms": 8933,
+        "label": "Right hand reaches finish hold LONG-H5 with regrab",
+        "category": "inferred",
+        "note": "Right hand establishes on LONG-H5 (finish) after a regrab (1 readjustment). Left hand releases LONG-H3, briefly touches LONG-H2 (candidate). Phase duration 1133 ms, hip pause 1133 ms, negligible drift (0.009). Analysis truncated at 9500 ms.",
+        "metric_ids": [
+          "M-F-P5-DUR",
+          "M-F-P5-REGRABS",
+          "M-F-P5-PAUSE",
+          "M-F-P5-HIPDRIFT"
+        ]
+      }
+    ],
+    "one_cue": "After placing your left hand on the start hold, focus on planting your feet before reaching for the next handhold to reduce sway and dwell time.",
+    "drill": "Practice 'quiet feet' drill on a vertical or slab wall: before each hand move, deliberately place and weight each foot, pausing for 3 seconds to ensure stability.",
+    "limitations": [
+      "All measurements are 2D image-plane observations from one fixed camera; depth, force, and definitive causality are not observable.",
+      "Standalone local analysis labels the required primary contract attempt as failed; the recording outcome was not independently verified.",
+      "The route polygons were approximated from the supplied recording for this local run and require climber confirmation before production use.",
+      "failed attempt: Analysis truncated at top-out (t=9500 ms): right hand held finish hold LONG-H5 for 1000 ms; the descent is not analyzed.",
+      "Foot visibility was low in critical phases (P1, P2, P3), limiting assessment of foot placement and stability.",
+      "Left hand on LONG-H2 during P4 had only 11 overlapping frames (<15), making that contact a candidate rather than confirmed."
+    ]
+  },
+  "provider": "deepseek",
+  "model": "deepseek-v4-flash",
+  "response_id": "d236eb4c-6347-4ec3-9dd0-81e1fcfbd77d",
+  "usage": {
+    "inputTokens": 5758,
+    "outputTokens": 1429
+  }
+}

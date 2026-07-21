@@ -33,6 +33,7 @@ venv/
 *.avi
 *.mkv
 !packages/fixtures/**/*.mp4
+!apps/web/public/demo/*.mp4
 
 # Pipeline outputs
 services/cv/out/
