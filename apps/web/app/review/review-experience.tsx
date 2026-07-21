@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { alignedTime } from "@/lib/analysis/timeline-alignment";
 import { projectedCenterOfMass, type Point2D } from "@/lib/analysis/pose-biomechanics";
 import type { PoseLandmarkName } from "@/lib/analysis/pose-evidence";
+import { buildMoveAnalysis } from "@/lib/analysis/review-move-analysis";
 
 const LIMB_LINES: [string, string][] = [
   ["head", "left_shoulder"],
@@ -234,6 +235,10 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
   )).slice(0, 10);
   const divergenceTime = evidence.evidence_frames.find((frame) =>
     frame.frame_id === review.first_divergence.failed_frame_id)?.time_ms ?? 0;
+  const moveAnalysis = useMemo(
+    () => buildMoveAnalysis(evidence.attempts.failed.phases, review),
+    [evidence.attempts.failed.phases, review],
+  );
 
   return (
     <div className="review-shell shell">
@@ -252,13 +257,35 @@ export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; r
         <span>{formatTime(duration)}</span>
         <button className="jump-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>{standalone ? "Jump to key moment" : "Jump to divergence"}</button>
       </div>
-      <div className="phase-timeline" aria-label="Movement phases">
-        {evidence.attempts.failed.phases.map((phase) => (
-          <button key={phase.phase_id} className={failedPhase.phase_id === phase.phase_id ? "active" : ""} onClick={() => { setPlaying(false); seek(phase.start_ms); }}>
-            <span>{phase.phase_id}</span>{phase.label}
-          </button>
-        ))}
-      </div>
+      <section className="move-review" aria-label="Move-by-move analysis">
+        <div className="move-review-heading">
+          <div><p className="eyebrow">Move review</p><h2>Where the attempt changed.</h2></div>
+          <p>Deterministic CV signals plus grounded review. Symbols describe evidence—not a climbing grade or success score.</p>
+        </div>
+        <div className="evaluation-track" aria-hidden="true">
+          {moveAnalysis.map((move) => (
+            <span
+              key={move.phaseId}
+              className={`evaluation-marker verdict-${move.verdict}`}
+              style={{ left: `${Math.min(100, Math.max(0, move.atMs / duration * 100))}%` }}
+            >{move.symbol}</span>
+          ))}
+        </div>
+        <div className="move-list">
+          {moveAnalysis.map((move, index) => (
+            <button
+              key={move.phaseId}
+              className={`move-row verdict-${move.verdict} ${failedPhase.phase_id === move.phaseId ? "active" : ""}`}
+              onClick={() => { setPlaying(false); seek(move.atMs); }}
+            >
+              <span className="move-number">{index + 1}</span>
+              <span className="move-verdict" aria-label={move.verdictLabel}>{move.symbol}</span>
+              <span className="move-copy"><strong>{move.phaseLabel}</strong><small>{move.note}</small></span>
+              <span className="move-meta"><strong>{move.verdictLabel}</strong><time>{formatTime(move.atMs)}</time></span>
+            </button>
+          ))}
+        </div>
+      </section>
       {qualityReason && <div className="evidence-warning"><strong>Evidence note</strong><span>{qualityReason}</span></div>}
 
       {evidence.route.color_filter && (

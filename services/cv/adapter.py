@@ -114,6 +114,51 @@ def stamp_hash(document: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
+def select_review_frames(document: dict[str, Any], limit: int = 12) -> list[dict[str, Any]]:
+    """Select a bounded, deterministic and comparison-balanced image set for review.
+
+    The LLM transport only attaches the first ``limit`` images. Production evidence
+    stores failed frames first, so a plain slice can silently exclude every reference
+    image. Rank important phases within each attempt, then alternate attempts while
+    capacity remains.
+    """
+    if limit <= 0:
+        return []
+    attempts = document.get("attempts", {})
+    priority: dict[str, dict[str, int]] = {"failed": {}, "reference": {}}
+
+    def _prioritize(kind: str, phase_id: Any) -> None:
+        if isinstance(phase_id, str) and phase_id and phase_id not in priority[kind]:
+            priority[kind][phase_id] = len(priority[kind])
+
+    for divergence in document.get("divergence_candidates", []):
+        _prioritize("failed", divergence.get("phase_id"))
+    for kind in ("failed", "reference"):
+        attempt = attempts.get(kind, {})
+        for moment in attempt.get("key_moments", []):
+            _prioritize(kind, moment.get("phase_id"))
+
+    ranked: dict[str, list[dict[str, Any]]] = {}
+    for kind in ("failed", "reference"):
+        frames = [frame for frame in document.get("evidence_frames", []) if frame.get("attempt") == kind]
+        fallback = len(priority[kind]) + 1
+        ranked[kind] = sorted(
+            frames,
+            key=lambda frame: (
+                priority[kind].get(str(frame.get("phase_id", "")), fallback),
+                int(frame.get("time_ms", 0)),
+                str(frame.get("frame_id", "")),
+            ),
+        )
+
+    selected: list[dict[str, Any]] = []
+    while len(selected) < limit and any(ranked.values()):
+        for kind in ("failed", "reference"):
+            if ranked[kind] and len(selected) < limit:
+                selected.append(ranked[kind].pop(0))
+    return selected
+
+
 def validate_v02(document: dict[str, Any]) -> None:
     """Validate the shared v0.2 envelope and every cross-document evidence ID."""
     if document.get("contract_version") != CONTRACT_VERSION:

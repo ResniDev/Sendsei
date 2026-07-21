@@ -269,6 +269,34 @@ class FakeR2 {
   }
 }
 
+class FakeMultipartR2 extends FakeR2 {
+  multipartCreates = 0;
+  multipartCompletes = 0;
+  multipartAborts = 0;
+
+  async createMultipartUpload(key) {
+    this.multipartCreates += 1;
+    return this.#upload(key, `upload-${this.multipartCreates}`);
+  }
+
+  resumeMultipartUpload(key, uploadId) {
+    return this.#upload(key, uploadId);
+  }
+
+  #upload(key, uploadId) {
+    return {
+      key,
+      uploadId,
+      uploadPart: async (partNumber) => ({ partNumber, etag: `part-${partNumber}` }),
+      complete: async () => {
+        this.multipartCompletes += 1;
+        return { size: 0, etag: "multipart" };
+      },
+      abort: async () => { this.multipartAborts += 1; },
+    };
+  }
+}
+
 function fixture(overrides = {}) {
   const poseEvidence = {
     status: "completed",
@@ -558,6 +586,55 @@ test("hosted ingestion creates, streams, verifies, and exposes a durable grounde
   assert.equal(rangeResponse.status, 206);
   assert.equal(rangeResponse.headers.get("content-range"), "bytes 2-5/12");
   assert.equal((await rangeResponse.arrayBuffer()).byteLength, 4);
+});
+
+test("multipart ingestion rejects unbounded chunks and incomplete part manifests", async () => {
+  const db = new FakeD1();
+  const uploads = new FakeMultipartR2();
+  const bindings = { DB: db, UPLOADS: uploads };
+  const persistence = new AnalysisPersistence(db, uploads);
+  const now = () => new Date("2026-07-17T12:00:00.000Z");
+  const payload = hostedCreatePayload();
+  payload.client_request_id = "request_multipart_001";
+  payload.analysis_mode = "standalone";
+  payload.attempts.failed.capture.video.size_bytes = 100 * 1024 * 1024 + 1;
+  delete payload.attempts.reference;
+  const services = {
+    persistence,
+    validateCreate: validateCreateAnalysisRequest,
+    validateComplete: validateCompleteAnalysisUploadsRequest,
+    now,
+    token: () => "m".repeat(64),
+  };
+
+  const createdResponse = await handleHostedIngestionRequest(new Request("https://sendsei.example/api/analysis/jobs", {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": payload.client_request_id },
+    body: JSON.stringify(payload),
+  }), bindings, services);
+  assert.equal(createdResponse.status, 201);
+  const created = await createdResponse.json();
+  const target = created.upload_targets.failed;
+  assert.equal(target.chunk_size_bytes, 8 * 1024 * 1024);
+  assert.equal(uploads.multipartCreates, 1);
+
+  const missingLength = await handleHostedIngestionRequest(new Request(`${target.upload_url}&part_number=1`, {
+    method: "PUT",
+    headers: target.headers,
+    body: new Uint8Array(1),
+  }), bindings, services);
+  assert.equal(missingLength.status, 400);
+  assert.equal((await missingLength.json()).error.code, "size_mismatch");
+
+  const duplicateParts = Array.from({ length: 13 }, () => ({ partNumber: 1, etag: "duplicate" }));
+  const incomplete = await handleHostedIngestionRequest(new Request(target.upload_url, {
+    method: "POST",
+    headers: { ...target.headers, "content-type": "application/json" },
+    body: JSON.stringify({ parts: duplicateParts }),
+  }), bindings, services);
+  assert.equal(incomplete.status, 400);
+  assert.equal((await incomplete.json()).error.code, "invalid_request");
+  assert.equal(uploads.multipartCompletes, 0);
 });
 
 test("job creation is idempotent by client request and persists two upload assets", async () => {

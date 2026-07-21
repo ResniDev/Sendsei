@@ -1,4 +1,7 @@
-"""FastAPI analysis worker — the service behind ANALYSIS_PIPELINE_URL.
+"""Legacy local fixture worker for the older comparison-only contract.
+
+Production analysis is implemented by ``infra/modal_app.py``. This worker is
+kept for deterministic local pipeline and review-reel development only.
 
 Run from services/cv:
     .venv\\Scripts\\python.exe -m uvicorn worker.app:app --port 8787

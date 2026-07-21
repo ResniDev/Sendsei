@@ -76,6 +76,30 @@ test("accepts a phone-first create-analysis request", () => {
   assert.deepEqual(validation, { valid: true, errors: [] });
 });
 
+test("accepts a long source only with a bounded 90-second analysis window", () => {
+  const request = {
+    contract_version: "0.1.0",
+    client_request_id: "phone-long-source-1",
+    attempts: {
+      failed: { attempt: "failed", asset_id: "long-failed", capture: structuredClone(capture) },
+      reference: { attempt: "reference", asset_id: "long-reference", capture: structuredClone(capture) },
+    },
+    consent: { analyze_video: true, retain_video: false },
+  };
+  request.attempts.failed.capture.video.duration_ms = 180_000;
+  request.attempts.failed.capture.video.size_bytes = 180_000_000;
+  request.attempts.failed.capture.analysis_window = { start_ms: 45_000, end_ms: 135_000 };
+  request.attempts.reference.capture.video.duration_ms = 180_000;
+  request.attempts.reference.capture.video.size_bytes = 180_000_000;
+  request.attempts.reference.capture.analysis_window = { start_ms: 10_000, end_ms: 100_000 };
+  assert.deepEqual(validateCreateAnalysisRequest(request), { valid: true, errors: [] });
+
+  request.attempts.failed.capture.analysis_window.end_ms = 135_001;
+  const tooLong = validateCreateAnalysisRequest(request);
+  assert.equal(tooLong.valid, false);
+  assert(tooLong.errors.some((error) => error.includes("analysis_window must not exceed")));
+});
+
 const routeMap = {
   analyzer_version: "browser-route-color-v1",
   coordinate_space: "normalized_display_upright",
@@ -109,6 +133,28 @@ test("requires and validates a confirmed color route for v0.2 requests", () => {
   assert.equal(result.valid, false);
   assert(result.errors.some((error) => error.includes("unique IDs")));
   assert(result.errors.some((error) => error.includes("self-intersect")));
+});
+
+test("requires a bounded analysis window only for long source videos", () => {
+  const longCapture = structuredClone(capture);
+  longCapture.video.duration_ms = 120_000;
+  const request = {
+    contract_version: "0.2.0",
+    client_request_id: "long-source-request",
+    analysis_mode: "standalone",
+    attempts: { failed: { attempt: "failed", asset_id: "asset-failed", capture: longCapture, client_motion: clientMotion } },
+    consent: { analyze_video: true, retain_video: false },
+    route_map: routeMap,
+  };
+
+  const missing = validateCreateAnalysisRequest(request);
+  assert.equal(missing.valid, false);
+  assert(missing.errors.some((error) => error.includes("analysis_window is required")));
+
+  longCapture.analysis_window = { start_ms: 10_000, end_ms: 80_000 };
+  assert.equal(validateCreateAnalysisRequest(request).valid, true);
+  longCapture.analysis_window.end_ms = 110_000;
+  assert(validateCreateAnalysisRequest(request).errors.some((error) => error.includes("must not exceed 90000")));
 });
 
 test("rejects malformed on-device quality measurements", () => {

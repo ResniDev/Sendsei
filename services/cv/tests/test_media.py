@@ -47,7 +47,7 @@ class MediaTests(unittest.TestCase):
         metadata = MediaMetadata(
             path=Path("bad.mp4"),
             size_bytes=101 * 1024 * 1024,
-            duration_ms=46_000,
+            duration_ms=91_000,
             width_px=100,
             height_px=100,
             frame_rate=2.0,

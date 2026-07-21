@@ -7,13 +7,14 @@ import type {
   CreateAnalysisResponse,
   ConfirmedRouteMap,
   ResumableUploadTarget,
+  AnalysisWindow,
 } from "@sendsei/contracts";
 
 export type ClipUploadMetadata = CaptureMetadata["video"];
 
 export type AnalysisFiles = {
-  failed: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence | null; pose: OnDevicePoseEvidence | null };
-  reference?: { file: File; metadata: ClipUploadMetadata; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence | null; pose: OnDevicePoseEvidence | null };
+  failed: { file: File; metadata: ClipUploadMetadata; analysisWindow: AnalysisWindow; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence | null; pose: OnDevicePoseEvidence | null };
+  reference?: { file: File; metadata: ClipUploadMetadata; analysisWindow: AnalysisWindow; source: CaptureMetadata["source"]; quality: CaptureQualityReport | null; motion: OnDeviceVideoEvidence | null; pose: OnDevicePoseEvidence | null };
 };
 
 export type AnalysisClientStage = "creating" | "uploading" | "finalizing";
@@ -152,15 +153,17 @@ async function fetchWithTransientRetry(input: RequestInfo | URL, init: RequestIn
 
 type UploadAttemptError = Error & { retryable?: boolean; retryAfter?: string | null };
 
-function uploadClipOnce(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
-  if (target.method !== "PUT") {
-    throw new Error("This resumable upload plan is not supported by the current phone client yet. Your clips remain on this device.");
-  }
+function uploadBlobOnce(
+  url: string,
+  headers: Record<string, string>,
+  blob: Blob,
+  onBytes: (loaded: number) => void,
+): Promise<XMLHttpRequest> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("PUT", target.upload_url);
-    Object.entries(target.headers).forEach(([name, value]) => request.setRequestHeader(name, value));
-    request.upload.onprogress = (event) => onBytes(event.lengthComputable ? Math.min(file.size, event.loaded) : 0);
+    request.open("PUT", url);
+    Object.entries(headers).forEach(([name, value]) => request.setRequestHeader(name, value));
+    request.upload.onprogress = (event) => onBytes(event.lengthComputable ? Math.min(blob.size, event.loaded) : 0);
     request.onerror = () => {
       const error: UploadAttemptError = new Error("A clip could not be uploaded. Check your connection and retry; the local file selection was not removed.");
       error.retryable = true;
@@ -175,15 +178,63 @@ function uploadClipOnce(target: ResumableUploadTarget, file: File, onBytes: (loa
         reject(error);
         return;
       }
-      onBytes(file.size);
-      const etag = request.getResponseHeader("etag")?.replace(/^W\//, "");
-      resolve({ asset_id: target.asset_id, size_bytes: file.size, ...(etag ? { etag } : {}) });
+      onBytes(blob.size);
+      resolve(request);
     };
-    request.send(file);
+    request.send(blob);
   });
 }
 
+async function uploadMultipart(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
+  const parts: Array<{ partNumber: number; etag: string }> = [];
+  for (let offset = 0, partNumber = 1; offset < file.size; offset += target.chunk_size_bytes, partNumber += 1) {
+    const blob = file.slice(offset, Math.min(file.size, offset + target.chunk_size_bytes), file.type);
+    const partUrl = new URL(target.upload_url, location.href);
+    partUrl.searchParams.set("part_number", String(partNumber));
+    let uploaded: XMLHttpRequest | null = null;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
+      await waitForTransferWindow();
+      try {
+        uploaded = await uploadBlobOnce(partUrl.toString(), target.headers, blob, (loaded) => onBytes(offset + loaded));
+        break;
+      } catch (error) {
+        lastError = error;
+        const uploadError = error as UploadAttemptError;
+        if (!uploadError.retryable || attempt === MAX_TRANSIENT_ATTEMPTS - 1) throw error;
+        await wait(retryDelay(attempt, uploadError.retryAfter));
+      }
+    }
+    if (!uploaded) throw lastError instanceof Error ? lastError : new Error("A video part could not be uploaded.");
+    const value = JSON.parse(uploaded.responseText || "{}") as { partNumber?: number; etag?: string };
+    if (value.partNumber !== partNumber || !value.etag) throw new Error("The upload service returned invalid video-part metadata.");
+    parts.push({ partNumber, etag: value.etag });
+  }
+
+  const completionHeaders = Object.fromEntries(Object.entries(target.headers).filter(([name]) => name.toLowerCase() !== "content-type"));
+  const response = await fetchWithTransientRetry(target.upload_url, {
+    method: "POST",
+    headers: { ...completionHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ parts }),
+  });
+  if (!response.ok) throw new Error(await responseMessage(response, "The video uploaded, but its parts could not be finalized."));
+  const completed = await response.json() as { size_bytes?: number; etag?: string };
+  if (completed.size_bytes !== file.size) throw new Error("The finalized video size did not match the source file.");
+  onBytes(file.size);
+  return { asset_id: target.asset_id, size_bytes: file.size, ...(completed.etag ? { etag: completed.etag } : {}) };
+}
+
+async function uploadClipOnce(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
+  if (target.method !== "PUT") throw new Error("This upload plan is not supported by the current phone client yet.");
+  const request = await uploadBlobOnce(target.upload_url, target.headers, file, onBytes);
+  const etag = request.getResponseHeader("etag")?.replace(/^W\//, "");
+  return { asset_id: target.asset_id, size_bytes: file.size, ...(etag ? { etag } : {}) };
+}
+
 async function uploadClip(target: ResumableUploadTarget, file: File, onBytes: (loaded: number) => void): Promise<UploadReceipt> {
+  if (target.protocol === "multipart" && target.chunk_size_bytes < file.size) {
+    return uploadMultipart(target, file, onBytes);
+  }
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
     await waitForTransferWindow();
@@ -219,7 +270,7 @@ export async function createAnalysisJob(
       failed: {
         attempt: "failed",
         asset_id: `${clientRequestId}-failed`,
-        capture: { captured_at: capturedAt, source: clips.failed.source, device, video: clips.failed.metadata },
+        capture: { captured_at: capturedAt, source: clips.failed.source, device, video: clips.failed.metadata, analysis_window: clips.failed.analysisWindow },
         ...(clips.failed.quality ? { client_quality: clips.failed.quality } : {}),
         ...(clips.failed.motion ? { client_motion: clips.failed.motion } : {}),
         ...(clips.failed.pose ? { client_pose: clips.failed.pose } : {}),
@@ -227,7 +278,7 @@ export async function createAnalysisJob(
       ...(clips.reference ? { reference: {
         attempt: "reference",
         asset_id: `${clientRequestId}-reference`,
-        capture: { captured_at: capturedAt, source: clips.reference.source, device, video: clips.reference.metadata },
+        capture: { captured_at: capturedAt, source: clips.reference.source, device, video: clips.reference.metadata, analysis_window: clips.reference.analysisWindow },
         ...(clips.reference.quality ? { client_quality: clips.reference.quality } : {}),
         ...(clips.reference.motion ? { client_motion: clips.reference.motion } : {}),
         ...(clips.reference.pose ? { client_pose: clips.reference.pose } : {}),

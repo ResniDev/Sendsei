@@ -1,6 +1,6 @@
 # ADR: phone-first capture, cloud analysis
 
-Status: accepted for frontend groundwork; worker/storage details require Gabo's approval.
+Status: implemented; physical-device profiling and operational hardening remain.
 
 ## Decision
 
@@ -18,13 +18,13 @@ Cloud services are responsible for:
 - authoritative media validation and orientation handling;
 - audio removal and normalization;
 - pose extraction, contacts, phases, alignment, and evidence frames;
-- the grounded OpenAI review from selected evidence only.
+- the grounded model review from selected evidence only.
 
 ## What “real-time” means
 
-The user experience is immediate, but authoritative analysis is asynchronous. Upload progress and durable processing states update while the job runs. The target is a review within one to three minutes after upload—not continuous live biomechanical claims while someone climbs.
+The user experience is immediate, but authoritative analysis is asynchronous. Live capture uses lightweight phone-side pose only to recognize attempt boundaries; Gabo's authoritative move-by-move analysis starts after the recording or selected window is finalized. Upload progress and durable processing states update while the job runs.
 
-An optional browser-side framing check may later sample a few frames per second in a Web Worker. It is advisory, disabled on constrained devices, and never changes the authoritative result.
+The browser can run an adaptive 3–9 fps framing/pose check and conservative attempt-end detector. It is advisory, sheds load on constrained devices, and never changes the authoritative result.
 
 ## Web-to-worker boundary
 
@@ -47,22 +47,23 @@ awaiting_upload → uploading → queued → normalizing → extracting_pose
 
 Terminal alternatives are `insufficient_evidence`, `failed`, and `deleted`. Every response includes a stable state, stage progress, suggested retry delay, and a safe error with `retryable` when applicable.
 
-## OpenAI boundary
+## Grounded review boundary
 
-The CV worker returns deterministic `cv_evidence`. The web review service sends GPT-5.6 only:
+The CV worker returns deterministic `cv_evidence`. The web review service uses DeepSeek V4 Flash by default and supports an explicitly configured OpenAI provider. It sends only:
 
 - the validated evidence JSON;
-- at most 12 selected evidence-frame URLs;
+- at most 12 selected, comparison-balanced evidence images;
 - strict instructions that separate observation from inference;
 - a strict Structured Output schema.
 
-The server rejects any result that cites an unknown phase, frame, hold, or metric ID. Original videos are not sent to OpenAI. The API key never reaches the browser.
+The server rejects a mismatched contract version or any result that cites an unknown phase, frame, hold, or metric ID. Original videos are not sent to the review provider. Provider API keys never reach the browser.
 
 ## Mobile constraints
 
 - Primary input is `<input type="file" accept="video/*">`; `capture="environment"` is a hint, not the only path.
 - Accept MP4, MOV, M4V, and WebM in the browser; validate bytes and codecs on the server.
-- Limit each clip to 45 seconds and 100 MB.
+- Accept source videos up to 5 minutes and 500 MiB, while limiting authoritative analysis to an explicit 90-second attempt window.
+- Use retryable 8 MiB R2 multipart uploads above 100 MiB; smaller clips keep the lower-overhead direct PUT path.
 - Do not transcode or base64-encode videos on the phone.
 - Do not store video blobs in React state, local storage, or IndexedDB.
 - Persist only lightweight job/upload metadata so a returning tab can reconcile state.
@@ -71,10 +72,10 @@ The server rejects any result that cites an unknown phase, frame, hold, or metri
 
 ## Ownership
 
-- You: `apps/web`, the facade, mobile recovery UX, OpenAI review generation, runtime validation, and evals.
-- Gabo: signed-upload implementation, object storage, normalization, CV, deterministic evidence, and durable worker state.
+- You: `apps/web`, the facade, mobile recovery UX, grounded review generation, runtime validation, and evals.
+- Gabo: authoritative normalization, CV, deterministic evidence, scoring proxies, and evidence-frame selection integrated through `infra/modal_app.py`.
 - Shared approval: job/evidence contract versions, retention, thresholds, and final demo evidence.
 
 ## Acceptance gate
 
-The phone-first groundwork is credible when iPhone Safari and Android Chrome can select or record both clips, reject invalid clips before upload, upload directly, recover after backgrounding, poll a durable job, and render either a validated review or an explicit insufficient-evidence state without any desktop step.
+The remaining acceptance gate is a physical-device pass on iPhone Safari and Android Chrome covering capture/selection, pre-upload rejection, multipart recovery after backgrounding, authoritative completion, and either a validated review or explicit insufficient-evidence result without a desktop step.

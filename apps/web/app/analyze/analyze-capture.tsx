@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
-import type { CaptureQualityReport, ConfirmedRouteMap, OnDevicePoseEvidence, OnDeviceVideoEvidence } from "@sendsei/contracts";
+import {
+  MAX_ANALYSIS_WINDOW_DURATION_MS,
+  MAX_SOURCE_VIDEO_DURATION_MS,
+  MAX_SOURCE_VIDEO_SIZE_BYTES,
+  MIN_ANALYSIS_WINDOW_DURATION_MS,
+  type CaptureQualityReport,
+  type ConfirmedRouteMap,
+  type OnDevicePoseEvidence,
+  type OnDeviceVideoEvidence,
+} from "@sendsei/contracts";
 import { analyzeVideoQuality } from "@/lib/capture/quality-analyzer";
 import { analyzeBrowserVideoEvidence } from "@/lib/analysis/browser-video-evidence";
 import { analyzeBrowserPose } from "@/lib/analysis/browser-pose-landmarker";
@@ -17,6 +26,8 @@ type Clip = {
   file: File;
   source: "camera" | "library";
   duration: number | null;
+  analysisStartMs: number;
+  analysisEndMs: number;
   width: number | null;
   height: number | null;
   previewUrl: string;
@@ -39,9 +50,7 @@ type StoredClip = {
 
 const DRAFT_KEY = "sendsei:capture-draft-v1";
 const PENDING_JOB_KEY = "sendsei:pending-analysis-v1";
-const MAX_BYTES = 100 * 1024 * 1024;
 const MIN_DURATION = 2;
-const MAX_DURATION = 45;
 const SUPPORTED_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm", "video/x-m4v"]);
 
 function readDrafts(): StoredClip[] {
@@ -94,8 +103,13 @@ function normalizedMimeType(file: File) {
   return "";
 }
 
-async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Clip, "saved">> {
-  const previewUrl = URL.createObjectURL(file);
+async function inspectClip(
+  file: File,
+  source: Clip["source"],
+  selectedWindow?: { startMs: number; endMs: number },
+  existingPreviewUrl?: string,
+): Promise<Omit<Clip, "saved">> {
+  const previewUrl = existingPreviewUrl ?? URL.createObjectURL(file);
   let duration: number | null = null;
   let width: number | null = null;
   let height: number | null = null;
@@ -126,26 +140,45 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
   const warnings: string[] = [];
   if (!isLikelyVideo(file)) errors.push("Choose a video file from your camera or photo library.");
   if (!SUPPORTED_TYPES.has(normalizedMimeType(file))) errors.push("Use an MP4, MOV, M4V, or WebM clip.");
-  if (file.size > MAX_BYTES) errors.push("This clip is over 100 MB. Trim it around the attempt and try again.");
+  if (file.size > MAX_SOURCE_VIDEO_SIZE_BYTES) errors.push("This source video is over 500 MB. Export a shorter copy, then choose it again.");
   if (file.size === 0) errors.push("This file is empty. Record or choose the clip again.");
   if (duration !== null && duration < MIN_DURATION) errors.push("This clip is too short to compare. Include the setup and the move.");
-  if (duration !== null && duration > MAX_DURATION) errors.push("Keep clips under 45 seconds so analysis stays fast on a phone.");
+  if (duration !== null && duration * 1000 > MAX_SOURCE_VIDEO_DURATION_MS) errors.push("This source video is over 5 minutes. Export a shorter copy, then choose it again.");
   if (duration === null) errors.push("We could not read this clip's length. Export it as MP4 or MOV, then choose it again.");
   if (width === null || height === null) errors.push("We could not read this clip's resolution. Export it as MP4 or MOV, then choose it again.");
   if (width && height && Math.max(width, height) < 720) warnings.push("Low resolution may hide hands or feet. A 720p or better clip works best.");
+
+  const sourceDurationMs = Math.max(0, Math.round((duration ?? 0) * 1000));
+  const analysisStartMs = Math.min(
+    Math.max(0, sourceDurationMs - MIN_ANALYSIS_WINDOW_DURATION_MS),
+    Math.max(0, Math.round(selectedWindow?.startMs ?? 0)),
+  );
+  const analysisEndMs = Math.min(
+    sourceDurationMs,
+    Math.max(
+      analysisStartMs + MIN_ANALYSIS_WINDOW_DURATION_MS,
+      Math.min(
+        Math.round(selectedWindow?.endMs ?? Math.min(sourceDurationMs, MAX_ANALYSIS_WINDOW_DURATION_MS)),
+        analysisStartMs + MAX_ANALYSIS_WINDOW_DURATION_MS,
+      ),
+    ),
+  );
+  if (duration !== null && sourceDurationMs > MAX_ANALYSIS_WINDOW_DURATION_MS) {
+    warnings.push("Only the selected 90-second attempt window will be analyzed. The rest stays in the source video.");
+  }
 
   let quality: CaptureQualityReport | null = null;
   let motion: OnDeviceVideoEvidence | null = null;
   let pose: OnDevicePoseEvidence | null = null;
   if (errors.length === 0) {
     try {
-      quality = await analyzeVideoQuality(previewUrl);
+      quality = await analyzeVideoQuality(previewUrl, 6, { startMs: analysisStartMs, endMs: analysisEndMs });
       warnings.push(...quality.warnings);
     } catch {
       warnings.push("This phone could not finish the light and detail check. Keep the wall bright and the phone fixed.");
     }
     try {
-      motion = await analyzeBrowserVideoEvidence(file);
+      motion = await analyzeBrowserVideoEvidence(file, { startMs: analysisStartMs, endMs: analysisEndMs });
     } catch {
       // The abstention below gives the user one consistent recovery path.
     }
@@ -159,7 +192,7 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
           motion.keyMoments.longestStall?.endMs,
           ...motion.phases.flatMap((phase) => [phase.startMs, phase.endMs]),
         ].filter((value): value is number => typeof value === "number");
-        pose = await analyzeBrowserPose(file, { priorityTimestampsMs });
+        pose = await analyzeBrowserPose(file, { priorityTimestampsMs, startMs: analysisStartMs, endMs: analysisEndMs });
       } catch {
         // Pose is optional evidence; movement timing can still produce a useful comparison.
       }
@@ -169,7 +202,7 @@ async function inspectClip(file: File, source: Clip["source"]): Promise<Omit<Cli
     }
   }
 
-  return { file, source, duration, width, height, previewUrl, errors, warnings, quality, motion, pose };
+  return { file, source, duration, analysisStartMs, analysisEndMs, width, height, previewUrl, errors, warnings, quality, motion, pose };
 }
 
 function fileFingerprint(file: File) {
@@ -193,6 +226,7 @@ function ClipCard({
   disabled,
   onFile,
   onRemove,
+  onWindowChange,
 }: {
   slot: Slot;
   title: string;
@@ -202,9 +236,12 @@ function ClipCard({
   disabled: boolean;
   onFile: (slot: Slot, file: File, source: Clip["source"]) => void;
   onRemove: (slot: Slot) => void;
+  onWindowChange: (slot: Slot, startMs: number, endMs: number) => void;
 }) {
   const cameraRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
+  const [windowStartMs, setWindowStartMs] = useState(clip?.analysisStartMs ?? 0);
+  const [windowEndMs, setWindowEndMs] = useState(clip?.analysisEndMs ?? 0);
 
   const selectFile = (event: ChangeEvent<HTMLInputElement>, source: Clip["source"]) => {
     const file = event.target.files?.[0];
@@ -235,6 +272,50 @@ function ClipCard({
             </div>
             <button type="button" onClick={() => onRemove(slot)} className={styles.textButton} disabled={disabled}>Remove</button>
           </div>
+          {clip.duration !== null && clip.duration * 1000 > MAX_ANALYSIS_WINDOW_DURATION_MS && (
+            <section className={styles.windowSelector} aria-label={`${title} analysis window`}>
+              <div>
+                <strong>Attempt window</strong>
+                <span>{formatDuration(windowStartMs / 1000)}–{formatDuration(windowEndMs / 1000)} · {formatDuration((windowEndMs - windowStartMs) / 1000)} analyzed</span>
+              </div>
+              <label>
+                Start
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, Math.round(clip.duration * 1000) - MIN_ANALYSIS_WINDOW_DURATION_MS)}
+                  step={500}
+                  value={windowStartMs}
+                  disabled={disabled}
+                  onChange={(event) => {
+                    const nextStart = Number(event.target.value);
+                    setWindowStartMs(nextStart);
+                    setWindowEndMs((current) => Math.min(
+                      Math.round(clip.duration! * 1000),
+                      Math.max(nextStart + MIN_ANALYSIS_WINDOW_DURATION_MS, Math.min(current, nextStart + MAX_ANALYSIS_WINDOW_DURATION_MS)),
+                    ));
+                  }}
+                />
+              </label>
+              <label>
+                End
+                <input
+                  type="range"
+                  min={Math.min(Math.round(clip.duration * 1000), windowStartMs + MIN_ANALYSIS_WINDOW_DURATION_MS)}
+                  max={Math.min(Math.round(clip.duration * 1000), windowStartMs + MAX_ANALYSIS_WINDOW_DURATION_MS)}
+                  step={500}
+                  value={windowEndMs}
+                  disabled={disabled}
+                  onChange={(event) => setWindowEndMs(Number(event.target.value))}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={disabled || (windowStartMs === clip.analysisStartMs && windowEndMs === clip.analysisEndMs)}
+                onClick={() => onWindowChange(slot, windowStartMs, windowEndMs)}
+              >Analyze this section</button>
+            </section>
+          )}
           {clip.errors.length > 0 && <ul className={styles.errorList} role="alert">{clip.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
           {clip.warnings.length > 0 && <ul className={styles.warningList}>{clip.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
           {clip.quality && (
@@ -297,6 +378,9 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
   const clipsRef = useRef<{ failed: Clip | null; reference: Clip | null }>({ failed: null, reference: null });
   const inspectionQueueRef = useRef<Promise<void>>(Promise.resolve());
   const transferActiveRef = useRef(false);
+  const autoStartRef = useRef(false);
+  const startAnalysisRef = useRef<() => Promise<void>>(async () => undefined);
+  const [autoStartVersion, setAutoStartVersion] = useState(0);
   const handleRouteMap = useCallback((map: ConfirmedRouteMap | null) => setRouteMap(map), []);
 
   useEffect(() => {
@@ -378,6 +462,22 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
     setExpectedDrafts(readDrafts());
   };
 
+  const handleWindowChange = async (slot: Slot, startMs: number, endMs: number) => {
+    if (transferActiveRef.current) return;
+    const current = clipsRef.current[slot];
+    if (!current) return;
+    setAnalysisError("");
+    setPendingInspections((value) => ({ ...value, [slot]: value[slot] + 1 }));
+    try {
+      const inspected = await inspectClip(current.file, current.source, { startMs, endMs }, current.previewUrl);
+      setSlot(slot, { ...inspected, saved: current.saved });
+    } catch {
+      setAnalysisError("This phone could not read that part of the video. Choose a different attempt window.");
+    } finally {
+      setPendingInspections((value) => ({ ...value, [slot]: Math.max(0, value[slot] - 1) }));
+    }
+  };
+
   const handleClear = async () => {
     if (transferActiveRef.current) return;
     setSlot("failed", null);
@@ -396,7 +496,7 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
   const ready = Boolean(failed && !failed.errors.length && routeMap && !duplicate && !inspecting
     && (mode === "standalone" || (reference && !reference.errors.length)));
 
-  const startAnalysis = async () => {
+  const startAnalysis = useCallback(async () => {
     if (!failed || !routeMap || !ready || transferActiveRef.current) return;
     transferActiveRef.current = true;
     setAnalysisError("");
@@ -421,8 +521,8 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
 
     try {
       const job = await createAnalysisJob(sessionId, {
-        failed: { file: failed.file, metadata: toMetadata(failed), source: failed.source, quality: failed.quality, motion: failed.motion, pose: failed.pose },
-        ...(mode === "comparison" && reference ? { reference: { file: reference.file, metadata: toMetadata(reference), source: reference.source, quality: reference.quality, motion: reference.motion, pose: reference.pose } } : {}),
+        failed: { file: failed.file, metadata: toMetadata(failed), analysisWindow: { start_ms: failed.analysisStartMs, end_ms: failed.analysisEndMs }, source: failed.source, quality: failed.quality, motion: failed.motion, pose: failed.pose },
+        ...(mode === "comparison" && reference ? { reference: { file: reference.file, metadata: toMetadata(reference), analysisWindow: { start_ms: reference.analysisStartMs, end_ms: reference.analysisEndMs }, source: reference.source, quality: reference.quality, motion: reference.motion, pose: reference.pose } } : {}),
       }, routeMap, (stage, percent) => {
         setAnalysisStage(stage);
         if (typeof percent === "number") setUploadPercent(percent);
@@ -457,9 +557,18 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
       setAnalysisStage("error");
       setAnalysisError(error instanceof Error ? error.message : "Analysis could not start. Your draft is still safe on this device.");
     }
-  };
-
+  }, [failed, mode, ready, reference, routeMap]);
   const starting = analysisStage === "creating" || analysisStage === "uploading" || analysisStage === "finalizing";
+
+  useEffect(() => {
+    startAnalysisRef.current = startAnalysis;
+  }, [startAnalysis]);
+
+  useEffect(() => {
+    if (!autoStartRef.current || !ready || inspecting || starting || !online) return;
+    autoStartRef.current = false;
+    void startAnalysisRef.current();
+  }, [autoStartVersion, ready, inspecting, starting, online]);
   const actionLabel = analysisStage === "creating"
     ? "Starting analysis..."
     : analysisStage === "uploading"
@@ -503,14 +612,18 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
           <strong>Set the phone down first</strong>
           <div><span>1</span><p><b>Show the whole wall</b>Keep every hand, foot, and route hold visible.</p></div>
           <div><span>2</span><p><b>Use one angle</b>Do not move the phone between attempts.</p></div>
-          <div><span>3</span><p><b>Keep it short</b>Include setup through the key move, under 45 seconds.</p></div>
+          <div><span>3</span><p><b>Select the attempt</b>Long video is fine; choose up to 90 seconds for move-by-move analysis.</p></div>
         </aside>
 
         {liveRecordingOverlayEnabled && <CameraSetupCheck
           target={mode === "comparison" && failed ? "reference" : "failed"}
           routeMap={routeMap}
           disabled={inspecting || starting}
-          onRecorded={(slot, file) => { void handleFile(slot, file, "camera"); }}
+          onRecorded={(slot, file) => {
+            autoStartRef.current = mode === "standalone" || slot === "reference";
+            setAutoStartVersion((value) => value + 1);
+            void handleFile(slot, file, "camera");
+          }}
           onWallSample={(file) => { setWallSample(file); setRouteMap(null); }}
         />}
 
@@ -529,8 +642,8 @@ export function AnalyzeCapture({ liveRecordingOverlayEnabled = false }: { liveRe
           {!restoring && expectedDrafts.length > 0 && !failed && !reference && (
             <p className={styles.restoring}>Resume safely by reselecting: {expectedDrafts.map((draft) => draft.name).join(" and ")}.</p>
           )}
-          <ClipCard slot="failed" title="Your attempt" description="The attempt you want to understand" clip={failed} busy={pendingInspections.failed > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />
-          {mode === "comparison" && <ClipCard slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={pendingInspections.reference > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} />}
+          <ClipCard key={`failed:${failed?.previewUrl ?? "empty"}:${failed?.analysisStartMs ?? 0}:${failed?.analysisEndMs ?? 0}`} slot="failed" title="Your attempt" description="The attempt you want to understand" clip={failed} busy={pendingInspections.failed > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} onWindowChange={handleWindowChange} />
+          {mode === "comparison" && <ClipCard key={`reference:${reference?.previewUrl ?? "empty"}:${reference?.analysisStartMs ?? 0}:${reference?.analysisEndMs ?? 0}`} slot="reference" title="Reference send" description="A successful attempt on the same route" clip={reference} busy={pendingInspections.reference > 0} disabled={inspecting || starting} onFile={handleFile} onRemove={handleRemove} onWindowChange={handleWindowChange} />}
         </div>
 
         {!wallSample && failed && !failed.errors.length && (mode === "standalone" || (reference && !reference.errors.length)) && (

@@ -15,6 +15,8 @@ export type { AbstainedVideoEvidence, OnDeviceVideoEvidence } from "@sendsei/con
 export type BrowserVideoEvidenceOptions = {
   sampleCount?: number;
   maximumSampleDimension?: number;
+  startMs?: number;
+  endMs?: number;
   signal?: AbortSignal;
 };
 
@@ -122,7 +124,10 @@ export async function analyzeBrowserVideoEvidence(
 
   try {
     await waitForMetadata(video, options.signal);
-    durationMs = Math.round(video.duration * 1000);
+    const sourceDurationMs = Math.round(video.duration * 1000);
+    const startMs = Math.min(sourceDurationMs, Math.max(0, Math.round(options.startMs ?? 0)));
+    const endMs = Math.min(sourceDurationMs, Math.max(startMs, Math.round(options.endMs ?? sourceDurationMs)));
+    durationMs = endMs - startMs;
     if (
       !Number.isFinite(video.duration)
       || video.duration <= 0
@@ -148,7 +153,10 @@ export async function analyzeBrowserVideoEvidence(
       return abstain("canvas_unavailable", "Canvas analysis is unavailable.", durationMs, true);
     }
 
-    const automaticCount = Math.min(30, Math.max(12, Math.ceil(video.duration * 2)));
+    if (durationMs <= 0) {
+      return abstain("metadata_unavailable", "The selected analysis window is empty.", null, false);
+    }
+    const automaticCount = Math.min(30, Math.max(12, Math.ceil(durationMs / 500)));
     const timestamps = selectBrowserSampleTimestamps(
       durationMs,
       options.sampleCount ?? automaticCount,
@@ -160,7 +168,7 @@ export async function analyzeBrowserVideoEvidence(
       }
       await seek(
         video,
-        Math.min(video.duration - 0.001, Math.max(0, timestampMs / 1000)),
+        Math.min(video.duration - 0.001, Math.max(0, (startMs + timestampMs) / 1000)),
         options.signal,
       );
       context.drawImage(video, 0, 0, canvas.width, canvas.height);

@@ -20,6 +20,8 @@ export type BrowserPoseOptions = {
   minimumVisibility?: number;
   minimumUsableFrameRatio?: number;
   priorityTimestampsMs?: number[];
+  startMs?: number;
+  endMs?: number;
   signal?: AbortSignal;
 };
 
@@ -154,7 +156,10 @@ async function analyzeBrowserPoseNow(
 
   try {
     await loadMetadata(video, options.signal);
-    durationMs = Math.round(video.duration * 1000);
+    const sourceDurationMs = Math.round(video.duration * 1000);
+    const startMs = Math.min(sourceDurationMs, Math.max(0, Math.round(options.startMs ?? 0)));
+    const endMs = Math.min(sourceDurationMs, Math.max(startMs, Math.round(options.endMs ?? sourceDurationMs)));
+    durationMs = endMs - startMs;
     if (
       !Number.isFinite(video.duration)
       || video.duration <= 0
@@ -169,6 +174,9 @@ async function analyzeBrowserPoseNow(
     }
     if (!await bundledModelAvailable()) {
       return abstain("model_unavailable", "The bundled pose model is unavailable.", durationMs, true);
+    }
+    if (durationMs <= 0) {
+      return abstain("metadata_unavailable", "The selected analysis window is empty.", null);
     }
 
     const maximumDimension = Math.round(
@@ -196,7 +204,7 @@ async function analyzeBrowserPoseNow(
     const navigatorHints = navigator as Navigator & { deviceMemory?: number };
     const constrainedDevice = (navigatorHints.hardwareConcurrency ?? 8) <= 4
       || (navigatorHints.deviceMemory ?? 8) <= 4;
-    const automaticCount = Math.min(24, Math.max(8, Math.ceil(video.duration * (constrainedDevice ? 0.8 : 1.25))));
+    const automaticCount = Math.min(24, Math.max(8, Math.ceil(durationMs / 1000 * (constrainedDevice ? 0.8 : 1.25))));
     const timestamps = selectAdaptivePoseTimestamps(
       durationMs,
       options.sampleCount ?? automaticCount,
@@ -209,7 +217,7 @@ async function analyzeBrowserPoseNow(
       }
       await seekVideo(
         video,
-        Math.min(video.duration - 0.001, Math.max(0, timestampMs / 1000)),
+        Math.min(video.duration - 0.001, Math.max(0, (startMs + timestampMs) / 1000)),
         options.signal,
       );
       context.drawImage(video, 0, 0, canvas.width, canvas.height);

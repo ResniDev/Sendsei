@@ -11,7 +11,8 @@ Keep observation and inference separate. An observation must describe visible ev
 Never claim measured force, strength, fatigue, injury risk, 3D depth, definitive causality, route grade, or send probability.
 Identify the earliest defensible divergence, not the most dramatic later failure.
 Return exactly one concise coaching cue and one safe drill. If the relevant evidence is insufficient, say so explicitly and avoid a causal conclusion.
-All phase_id, frame_id, and metric_id values must exactly match the supplied JSON.`;
+All phase_id, frame_id, and metric_id values must exactly match the supplied JSON.
+Return the exact contract_version from the supplied evidence document.`;
 
 export const REVIEW_PROVIDER_TIMEOUT_MS = 120_000;
 
@@ -119,12 +120,19 @@ function validateReviewText(text: string | null, evidence: CvEvidence): Review {
   } catch {
     throw new GroundedReviewError("The model review was not valid JSON.", "invalid_model_output", false);
   }
+  if (review.contract_version !== evidence.contract_version) {
+    throw new GroundedReviewError(
+      "The model review used a different evidence contract version.",
+      "invalid_model_output",
+      false,
+    );
+  }
   const references = validateReviewReferences(evidence, review);
   if (!references.valid) {
     throw new GroundedReviewError("The model review cited evidence that does not exist.", "invalid_model_output", false, references.errors);
   }
   const bundleValidation = validateGroundedReviewOutput({
-    contract_version: "0.1.0",
+    contract_version: evidence.contract_version,
     job_id: "review-request",
     generated_at: new Date().toISOString(),
     evidence,

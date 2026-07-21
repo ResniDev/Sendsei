@@ -116,3 +116,17 @@ test("rejects malformed and empty provider JSON instead of displaying it", async
     );
   }
 });
+
+test("rejects a review that changes the evidence contract version", async () => {
+  process.env.REVIEW_PROVIDER = "deepseek";
+  process.env.DEEPSEEK_API_KEY = "deepseek-test-secret";
+  const mismatched = { ...review, contract_version: "0.2.0" };
+  globalThis.fetch = async () => jsonResponse({
+    choices: [{ finish_reason: "stop", message: { content: JSON.stringify(mismatched) } }],
+  });
+
+  await assert.rejects(
+    createGroundedReview(evidence, "job-private-id"),
+    (error) => error instanceof GroundedReviewError && error.code === "invalid_model_output",
+  );
+});
