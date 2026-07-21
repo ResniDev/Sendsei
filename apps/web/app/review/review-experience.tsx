@@ -1,389 +1,317 @@
 "use client";
 
-import type { AttemptKind, CvEvidence, Review } from "@sendsei/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DivergenceCard } from "./panels/divergence-card";
-import { KeyMoments, type KeyMomentCard } from "./panels/key-moments";
-import { MomentDetail } from "./panels/moment-detail";
-import { AttemptPlayerView } from "./player/attempt-player";
-import { useAttemptPlayer } from "./player/use-attempt-player";
-import {
-  allLimitations,
-  analysisSpan,
-  attemptsSharePhases,
-  buildPhaseIndex,
-  contactsAt,
-  flagsOf,
-  formatTime,
-  framesFor,
-  keyMomentsOf,
-  mapTimeAcrossAttempts,
-  mediaUrl,
-  metricsById,
-  nearestFrame,
-  phaseAt,
-} from "./review-data";
-import { ReviewTimeline, type SelectedMoment } from "./timeline/review-timeline";
+import type { AttemptKind, CvEvidence, LandmarkFrame, Phase, Point, Review } from "@sendsei/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { alignedTime } from "@/lib/analysis/timeline-alignment";
+import { projectedCenterOfMass, type Point2D } from "@/lib/analysis/pose-biomechanics";
+import type { PoseLandmarkName } from "@/lib/analysis/pose-evidence";
 
-type SyncMode = "independent" | "phase-locked";
+const LIMB_LINES: [string, string][] = [
+  ["head", "left_shoulder"],
+  ["head", "right_shoulder"],
+  ["left_shoulder", "right_shoulder"],
+  ["left_shoulder", "left_elbow"],
+  ["left_elbow", "left_hand"],
+  ["right_shoulder", "right_elbow"],
+  ["right_elbow", "right_hand"],
+  ["left_shoulder", "left_hip"],
+  ["right_shoulder", "right_hip"],
+  ["left_hip", "right_hip"],
+  ["left_hip", "left_knee"],
+  ["left_knee", "left_foot"],
+  ["right_hip", "right_knee"],
+  ["right_knee", "right_foot"],
+];
 
-/** Below this a follow-seek is imperceptible and only causes seek thrash. */
-const SYNC_EPSILON_MS = 80;
-
-export interface ReviewStatus {
-  source?: string;
-  error?: string | null;
-  model?: string | null;
+function formatTime(ms: number) {
+  return `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0")}`;
 }
 
-export function ReviewExperience({
-  evidence,
-  review,
-  jobId = null,
-  source = "job",
-  reviewStatus = null,
+function formatMetricValue(value: number, unit: string) {
+  if (unit === "ms") return `${Math.round(value)} ms`;
+  if (unit === "degrees") return `${value.toFixed(1)}°`;
+  if (unit === "ratio") return value.toFixed(2);
+  return value.toFixed(3);
+}
+
+function findPhase(phases: Phase[], time: number) {
+  return phases.find((phase) => time >= phase.start_ms && time < phase.end_ms) ?? phases.at(-1)!;
+}
+
+function nearestFrame(phase: Phase, time: number): LandmarkFrame | null {
+  return phase.landmarks.reduce<LandmarkFrame | null>((nearest, frame) =>
+    !nearest || Math.abs(frame.time_ms - time) < Math.abs(nearest.time_ms - time) ? frame : nearest, null);
+}
+
+function playableVideoUrl(value: string) {
+  return /^(https?:\/\/|\/|blob:)/.test(value);
+}
+
+function visiblePoint(point: Point | undefined): point is Point {
+  return Boolean(point && (point.visibility === undefined || point.visibility >= 0.35));
+}
+
+function ReviewStage({
+  kind,
+  phase,
+  holds,
+  graph,
+  time,
+  videoUrl,
+  videoRef,
+  onTimeUpdate,
+  onEnded,
+  standalone = false,
 }: {
-  evidence: CvEvidence;
-  review: Review;
-  jobId?: string | null;
-  /**
-   * "job" live analysis · "demo" cached real pipeline run served statically ·
-   * "sample" hand-authored fixture. The three must never be presented alike:
-   * only "sample" contains numbers no climber produced.
-   */
-  source?: "job" | "demo" | "sample";
-  reviewStatus?: ReviewStatus | null;
+  kind: AttemptKind;
+  phase: Phase;
+  holds: CvEvidence["route"]["holds"];
+  graph?: CvEvidence["route"]["graph"];
+  time: number;
+  videoUrl: string;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  onTimeUpdate?: () => void;
+  onEnded?: () => void;
+  standalone?: boolean;
 }) {
-  const failed = evidence.attempts.failed;
+  const frame = nearestFrame(phase, time);
+  const points = frame?.points ?? {};
+  const massCenter = projectedCenterOfMass(points as Partial<Record<PoseLandmarkName, Point2D>>);
+  const contactCenters = phase.contacts.flatMap((contact) => {
+    const hold = holds.find((candidate) => candidate.id === contact.hold_id);
+    if (!hold?.polygon.length) return [];
+    return [{
+      x: hold.polygon.reduce((total, point) => total + point[0], 0) / hold.polygon.length,
+      y: hold.polygon.reduce((total, point) => total + point[1], 0) / hold.polygon.length,
+    }];
+  });
+  const supportBounds = contactCenters.length >= 2 ? {
+    minX: Math.min(...contactCenters.map((point) => point.x)),
+    maxX: Math.max(...contactCenters.map((point) => point.x)),
+    centerX: (Math.min(...contactCenters.map((point) => point.x)) + Math.max(...contactCenters.map((point) => point.x))) / 2,
+  } : null;
+  const hasVideo = playableVideoUrl(videoUrl);
+  const suggestedPairs = graph?.suggested.hold_ids.slice(1).map((to, index) => ({ from: graph.suggested.hold_ids[index], to })) ?? [];
+  const graphNodes = new Map(graph?.nodes.map((node) => [node.hold_id, node.centroid]) ?? []);
+
+  return (
+    <article className={`review-stage ${kind}`}>
+      <div className="stage-label">
+        <span>{kind === "failed" ? standalone ? "Your attempt" : "Failed attempt" : "Reference send"}</span>
+        <time>{formatTime(time)}</time>
+      </div>
+      <div className="video-surface">
+        {hasVideo ? (
+          <video
+            ref={videoRef}
+            src={videoUrl}
+            muted
+            playsInline
+            preload="metadata"
+            onTimeUpdate={onTimeUpdate}
+            onEnded={onEnded}
+            aria-label={`${kind} attempt video`}
+          />
+        ) : <div className="stage-grid" />}
+        <svg viewBox="0 0 1000 700" preserveAspectRatio="none" aria-label={`${kind} pose and hold overlay`}>
+          {suggestedPairs.map((edge) => {
+            const from = graphNodes.get(edge.from);
+            const to = graphNodes.get(edge.to);
+            return from && to ? <line key={`${edge.from}-${edge.to}`} x1={from[0] * 1000} y1={from[1] * 700} x2={to[0] * 1000} y2={to[1] * 700} className="suggested-route-line" /> : null;
+          })}
+          {holds.map((hold) => (
+            <polygon
+              key={hold.id}
+              points={hold.polygon.map(([x, y]) => `${x * 1000},${y * 700}`).join(" ")}
+              className={`route-hold role-${hold.role}`}
+            />
+          ))}
+          {LIMB_LINES.map(([from, to]) => visiblePoint(points[from]) && visiblePoint(points[to]) ? (
+            <line
+              key={`${from}-${to}`}
+              x1={points[from].x * 1000}
+              y1={points[from].y * 700}
+              x2={points[to].x * 1000}
+              y2={points[to].y * 700}
+              className="skeleton-line"
+            />
+          ) : null)}
+          {Object.entries(points).map(([id, point]) => visiblePoint(point) ? (
+            <circle key={id} cx={point.x * 1000} cy={point.y * 700} r="8" className="skeleton-point" />
+          ) : null)}
+          {massCenter && supportBounds && <>
+            <line x1={supportBounds.minX * 1000} y1={massCenter.y * 700} x2={supportBounds.maxX * 1000} y2={massCenter.y * 700} className="support-span-line" />
+            <line x1={supportBounds.centerX * 1000} y1={massCenter.y * 700} x2={massCenter.x * 1000} y2={massCenter.y * 700} className="moment-arm-line" />
+            <circle cx={massCenter.x * 1000} cy={massCenter.y * 700} r="13" className="mass-center-point" />
+          </>}
+        </svg>
+        {!hasVideo && <span className="fixture-badge">Sample visualization · no source video</span>}
+        {hasVideo && !frame && <span className="fixture-badge">Pose unavailable at this moment</span>}
+      </div>
+    </article>
+  );
+}
+
+export function ReviewExperience({ evidence, review }: { evidence: CvEvidence; review: Review }) {
+  const duration = evidence.attempts.failed.duration_ms;
   const reference = evidence.attempts.reference;
+  const standalone = review.analysis_mode === "standalone" || !reference;
+  const failedVideoRef = useRef<HTMLVideoElement>(null);
+  const referenceVideoRef = useRef<HTMLVideoElement>(null);
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const hasRealVideos = playableVideoUrl(evidence.attempts.failed.video_url)
+    && (standalone || Boolean(reference && playableVideoUrl(reference.video_url)));
+  const referenceTime = reference ? alignedTime(
+    time,
+    duration,
+    reference.duration_ms,
+    evidence.attempts.failed.phases,
+    reference.phases,
+  ) : time;
 
-  const indexes = useMemo(
-    () => ({
-      failed: buildPhaseIndex(failed.phases),
-      reference: buildPhaseIndex(reference.phases),
-    }),
-    [failed, reference],
-  );
-  const metrics = useMemo(() => metricsById(evidence), [evidence]);
-  const frames = useMemo(
-    () => ({ failed: framesFor(evidence, "failed"), reference: framesFor(evidence, "reference") }),
-    [evidence],
-  );
-
-  const players = {
-    failed: useAttemptPlayer(failed.duration_ms),
-    reference: useAttemptPlayer(reference.duration_ms),
-  };
-
-  const [focus, setFocus] = useState<AttemptKind>("failed");
-  const [selected, setSelected] = useState<SelectedMoment | null>(null);
-
-  const canPhaseLock = useMemo(
-    () => attemptsSharePhases(indexes.failed, indexes.reference),
-    [indexes],
-  );
-  const [syncMode, setSyncMode] = useState<SyncMode>("independent");
-  const effectiveSync: SyncMode = canPhaseLock ? syncMode : "independent";
-
-  // Mirror the focused attempt's position onto its partner by matching phases.
-  const partnerSeek = players[focus === "failed" ? "reference" : "failed"].seek;
-  const focusedTime = players[focus].timeMs;
-  const partnerTime = players[focus === "failed" ? "reference" : "failed"].timeMs;
-  const lastSynced = useRef(-1);
   useEffect(() => {
-    if (effectiveSync !== "phase-locked") return;
-    const from = indexes[focus];
-    const to = indexes[focus === "failed" ? "reference" : "failed"];
-    const mapped = mapTimeAcrossAttempts(from, to, focusedTime);
-    if (mapped === null) return;
-    if (Math.abs(mapped - partnerTime) < SYNC_EPSILON_MS) return;
-    if (lastSynced.current === mapped) return;
-    lastSynced.current = mapped;
-    partnerSeek(mapped);
-  }, [effectiveSync, focus, focusedTime, partnerTime, indexes, partnerSeek]);
+    if (!playing || hasRealVideos) return;
+    const timer = window.setInterval(() => {
+      setTime((current) => current >= duration ? 0 : Math.min(duration, current + 100));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [playing, duration, hasRealVideos]);
 
-  const seekBoth = useCallback(
-    (kind: AttemptKind, ms: number) => {
-      players[kind].seek(ms);
-      const other = kind === "failed" ? "reference" : "failed";
-      const mapped = mapTimeAcrossAttempts(indexes[kind], indexes[other], ms);
-      if (mapped !== null) players[other].seek(mapped);
-    },
-    [players, indexes],
-  );
-
-  const jumpToDivergence = useCallback(() => {
-    const { failed_frame_id, reference_frame_id } = review.first_divergence;
-    const failedFrame = evidence.evidence_frames.find((f) => f.frame_id === failed_frame_id);
-    const referenceFrame = evidence.evidence_frames.find((f) => f.frame_id === reference_frame_id);
-    players.failed.pause();
-    players.reference.pause();
-    if (failedFrame) players.failed.seek(failedFrame.time_ms);
-    if (referenceFrame) players.reference.seek(referenceFrame.time_ms);
-  }, [review, evidence, players]);
-
-  const limitations = useMemo(
-    () => allLimitations(evidence, review.limitations),
-    [evidence, review],
-  );
-
-  const selectedFrame = selected
-    ? nearestFrame(frames[focus], selected.phaseId, selected.atMs)
-    : null;
-
-  // Key moments for the attempt being diagnosed. Each carries its originating
-  // flag so the card can show the rule that produced the ranking.
-  const keyMomentCards: KeyMomentCard[] = useMemo(() => {
-    const flags = flagsOf(failed);
-    return keyMomentsOf(failed).map((moment) => {
-      const frame = nearestFrame(frames.failed, moment.phase_id, moment.time_ms);
-      return {
-        moment,
-        phase: failed.phases.find((p) => p.phase_id === moment.phase_id) ?? null,
-        flag:
-          flags.find((f) => f.phase_id === moment.phase_id && f.kind === moment.kind) ?? null,
-        frame,
-        frameUrl: mediaUrl(jobId, frame?.image_url),
-      };
+  useEffect(() => {
+    if (!hasRealVideos) return;
+    const failedVideo = failedVideoRef.current;
+    const referenceVideo = referenceVideoRef.current;
+    if (!failedVideo || (!standalone && !referenceVideo)) return;
+    if (!playing) {
+      failedVideo.pause();
+      referenceVideo?.pause();
+      return;
+    }
+    void Promise.allSettled([failedVideo.play(), ...(referenceVideo ? [referenceVideo.play()] : [])]).then((results) => {
+      if (results.some((result) => result.status === "rejected")) setPlaying(false);
     });
-  }, [failed, frames.failed, jobId]);
+  }, [hasRealVideos, playing, standalone]);
 
-  const selectKeyMoment = useCallback(
-    (card: KeyMomentCard) => {
-      setFocus("failed");
-      players.failed.pause();
-      players.failed.seek(card.moment.time_ms);
-      const mapped = mapTimeAcrossAttempts(indexes.failed, indexes.reference, card.moment.time_ms);
-      if (mapped !== null) players.reference.seek(mapped);
-      setSelected({
-        id: `${card.moment.phase_id}:${card.moment.kind}`,
-        phaseId: card.moment.phase_id,
-        atMs: card.moment.time_ms,
-        title: card.moment.kind.replace(/_/g, " "),
-        detail: card.flag
-          ? `${card.flag.limbs.map((l) => l.replace("_", " ")).join(", ")}${
-              card.flag.hold_ids.length ? ` on ${card.flag.hold_ids.join(", ")}` : ""
-            }`
-          : "",
-        formula: card.flag?.formula ?? card.moment.formula,
-        metricIds: card.flag?.metric_ids ?? [],
-        evidenceQuality: card.flag?.evidence_quality,
-        qualityReasons: card.flag?.quality_reasons,
-        origin: "pipeline",
-      });
-    },
-    [players, indexes],
-  );
+  const seek = useCallback((nextTime: number) => {
+    const bounded = Math.min(duration, Math.max(0, nextTime));
+    setTime(bounded);
+    if (failedVideoRef.current) failedVideoRef.current.currentTime = bounded / 1000;
+    const mapped = reference ? alignedTime(
+      bounded,
+      duration,
+      reference.duration_ms,
+      evidence.attempts.failed.phases,
+      reference.phases,
+    ) : bounded;
+    if (referenceVideoRef.current) referenceVideoRef.current.currentTime = mapped / 1000;
+  }, [duration, evidence, reference]);
 
-  const unreviewed = reviewStatus != null && reviewStatus.source !== "openai";
+  const syncFromFailedVideo = useCallback(() => {
+    const failedVideo = failedVideoRef.current;
+    const referenceVideo = referenceVideoRef.current;
+    if (!failedVideo) return;
+    const current = Math.min(duration, Math.round(failedVideo.currentTime * 1000));
+    setTime(current);
+    if (referenceVideo) {
+      const mapped = reference ? alignedTime(
+        current,
+        duration,
+        reference.duration_ms,
+        evidence.attempts.failed.phases,
+        reference.phases,
+      ) / 1000 : current / 1000;
+      if (Math.abs(referenceVideo.currentTime - mapped) > 0.14) referenceVideo.currentTime = mapped;
+    }
+  }, [duration, evidence, reference]);
+
+  const failedPhase = useMemo(() => findPhase(evidence.attempts.failed.phases, time), [evidence, time]);
+  const referencePhase = useMemo(() => reference ? findPhase(reference.phases, referenceTime) : null, [reference, referenceTime]);
+  const qualityReason = failedPhase.low_quality_reasons[0];
+  const biomechanics = failedPhase.metrics.filter((metric) => (
+    metric.unit === "degrees"
+    || /mass-center|support|balance|moment-arm|hip travel|wrist span/i.test(metric.label)
+  )).slice(0, 10);
+  const divergenceTime = evidence.evidence_frames.find((frame) =>
+    frame.frame_id === review.first_divergence.failed_frame_id)?.time_ms ?? 0;
 
   return (
     <div className="review-shell shell">
       <header className="review-heading">
-        <div>
-          <p className="eyebrow">Game Review</p>
-          <h1>{evidence.route.name}</h1>
-        </div>
-        <div className="review-status">
-          <span className="quality-dot" /> Evidence quality:{" "}
-          <strong>{review.first_divergence.evidence_quality}</strong>
-        </div>
+        <div><p className="eyebrow">{standalone ? "Single-attempt game review" : hasRealVideos ? "Comparison game review" : "Sample game review"}</p><h1>{evidence.route.name}</h1></div>
+        <div className="review-status"><span className="quality-dot" /> Evidence quality: <strong>{review.first_divergence.evidence_quality}</strong></div>
       </header>
-
-      {source === "sample" && (
-        <div className="evidence-warning sample-banner">
-          <strong>Sample data</strong>
-          <span>
-            These measurements are a hand-authored fixture, not output from the analysis
-            pipeline. Upload two clips to see a real review.
-          </span>
-        </div>
-      )}
-
-      {source === "demo" && (
-        <div className="evidence-warning sample-banner demo-banner">
-          <strong>Recorded demo</strong>
-          <span>
-            A cached run of the real pipeline, served as static files so it works even if
-            the worker or model is unreachable. The measurements below are unmodified
-            pipeline output.
-          </span>
-        </div>
-      )}
-
-      {/* The measurements below are real either way; only the coaching text is
-          missing. Say exactly that, rather than letting placeholder prose sit
-          where a grounded review belongs. */}
-      {unreviewed && (
-        <div className="evidence-warning sample-banner">
-          <strong>No coaching review</strong>
-          <span>
-            The grounded reviewer did not run, so the cue and interpretation below are
-            placeholders. Everything measured — phases, holds, flags and key moments — is
-            real pipeline output.
-            {reviewStatus?.error ? ` (${reviewStatus.error})` : ""}
-          </span>
-        </div>
-      )}
-
-      <div className="stage-pair">
-        {(["failed", "reference"] as AttemptKind[]).map((kind) => {
-          const attempt = evidence.attempts[kind];
-          const player = players[kind];
-          const phase = phaseAt(indexes[kind], player.timeMs);
-          const contacts = contactsAt(indexes[kind], player.timeMs);
-          const flagged = new Set(
-            (phase?.flags ?? []).flatMap((flag) => flag.hold_ids),
-          );
-          return (
-            <AttemptPlayerView
-              key={kind}
-              kind={kind}
-              videoRef={player.videoRef}
-              timeMs={player.timeMs}
-              aspect={player.aspect}
-              videoUrl={mediaUrl(jobId, attempt.video_url)}
-              holds={evidence.route.holds}
-              contacts={contacts}
-              flaggedHoldIds={flagged}
-              poseFrame={phase?.landmarks[0] ?? null}
-              phaseLabel={phase ? `${phase.phase_id} · ${phase.label}` : null}
-              focused={focus === kind}
-              onFocus={() => setFocus(kind)}
-            />
-          );
-        })}
+      <div className={`stage-pair ${standalone ? "standalone-stage" : ""}`}>
+        <ReviewStage kind="failed" phase={failedPhase} holds={evidence.route.holds} graph={evidence.route.graph} time={time} videoUrl={evidence.attempts.failed.video_url} videoRef={failedVideoRef} onTimeUpdate={syncFromFailedVideo} onEnded={() => setPlaying(false)} standalone={standalone} />
+        {reference && referencePhase && <ReviewStage kind="reference" phase={referencePhase} holds={evidence.route.holds} graph={evidence.route.graph} time={referenceTime} videoUrl={reference.video_url} videoRef={referenceVideoRef} />}
       </div>
-
       <div className="player-controls">
-        <button
-          className="play-button"
-          onClick={() => players[focus].toggle()}
-          aria-label={players[focus].playing ? "Pause" : "Play"}
-        >
-          {players[focus].playing ? "Ⅱ" : "▶"}
-        </button>
-        <span>{formatTime(players[focus].timeMs)}</span>
-        <span className="control-spacer" />
-        <span>{formatTime(analysisSpan(evidence.attempts[focus]))}</span>
-
-        <div className="sync-toggle" role="group" aria-label="Clip synchronisation">
-          <button
-            className={effectiveSync === "independent" ? "is-on" : ""}
-            onClick={() => setSyncMode("independent")}
-          >
-            Independent
-          </button>
-          <button
-            className={effectiveSync === "phase-locked" ? "is-on" : ""}
-            disabled={!canPhaseLock}
-            onClick={() => setSyncMode("phase-locked")}
-            title={
-              canPhaseLock
-                ? "Aligned by matching phase, not by stretching the clip"
-                : "The two attempts share no phase IDs, so they cannot be aligned"
-            }
-          >
-            Phase-locked
-          </button>
-        </div>
+        <button className="play-button" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause comparison" : "Play comparison"}>{playing ? "Ⅱ" : "▶"}</button>
+        <span>{formatTime(time)}</span>
+        <input aria-label="Comparison timeline" type="range" min="0" max={duration} step="100" value={time} onChange={(event) => { setPlaying(false); seek(Number(event.target.value)); }} />
+        <span>{formatTime(duration)}</span>
+        <button className="jump-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>{standalone ? "Jump to key moment" : "Jump to divergence"}</button>
       </div>
+      <div className="phase-timeline" aria-label="Movement phases">
+        {evidence.attempts.failed.phases.map((phase) => (
+          <button key={phase.phase_id} className={failedPhase.phase_id === phase.phase_id ? "active" : ""} onClick={() => { setPlaying(false); seek(phase.start_ms); }}>
+            <span>{phase.phase_id}</span>{phase.label}
+          </button>
+        ))}
+      </div>
+      {qualityReason && <div className="evidence-warning"><strong>Evidence note</strong><span>{qualityReason}</span></div>}
 
-      <KeyMoments
-        cards={keyMomentCards}
-        selectedId={selected?.id ?? null}
-        onSelect={selectKeyMoment}
-      />
-
-      {effectiveSync === "phase-locked" && (
-        <p className="sync-note">Aligned by matching phase, not by stretching the clip.</p>
-      )}
-      {!canPhaseLock && syncMode === "phase-locked" && (
-        <p className="sync-note">
-          These attempts share no phase IDs, so they are shown independently.
-        </p>
-      )}
-
-      {(["failed", "reference"] as AttemptKind[]).map((kind) => {
-        const attempt = evidence.attempts[kind];
-        const player = players[kind];
-        return (
-          <section key={kind} className="timeline-block" aria-label={`${kind} timeline`}>
-            <h2 className="timeline-title">
-              {kind === "failed" ? "Failed attempt" : "Reference send"}
-            </h2>
-            <ReviewTimeline
-              phases={attempt.phases}
-              flags={flagsOf(attempt)}
-              keyMoments={keyMomentsOf(attempt)}
-              marks={review.timeline_marks.filter((mark) =>
-                attempt.phases.some((phase) => phase.phase_id === mark.phase_id),
-              )}
-              spanMs={analysisSpan(attempt)}
-              durationMs={attempt.duration_ms}
-              timeMs={player.timeMs}
-              activePhaseId={phaseAt(indexes[kind], player.timeMs)?.phase_id ?? null}
-              selectedId={selected?.id ?? null}
-              onSeek={(ms) => {
-                setFocus(kind);
-                player.pause();
-                if (effectiveSync === "phase-locked") seekBoth(kind, ms);
-                else player.seek(ms);
-              }}
-              onSelect={(moment) => {
-                setFocus(kind);
-                setSelected(moment);
-              }}
-            />
-          </section>
-        );
-      })}
-
-      <section className="review-grid">
-        <DivergenceCard review={review} metrics={metrics} onJump={jumpToDivergence} />
-        {selected ? (
-          <MomentDetail
-            moment={selected}
-            frame={selectedFrame}
-            frameUrl={mediaUrl(jobId, selectedFrame?.image_url)}
-            metrics={metrics}
-          />
-        ) : (
-          <aside className="cue-card">
-            <p className="eyebrow">One cue</p>
-            <blockquote>&ldquo;{review.one_cue}&rdquo;</blockquote>
-            <div className="drill">
-              <span>Try this drill</span>
-              <p>{review.drill}</p>
-            </div>
-          </aside>
-        )}
-      </section>
-
-      {selected && (
-        <section className="review-grid secondary">
-          <aside className="cue-card">
-            <p className="eyebrow">One cue</p>
-            <blockquote>&ldquo;{review.one_cue}&rdquo;</blockquote>
-            <div className="drill">
-              <span>Try this drill</span>
-              <p>{review.drill}</p>
-            </div>
-          </aside>
+      {evidence.route.color_filter && (
+        <section className="route-plan-panel" aria-label="Color-locked route and plausible beta">
+          <div className="route-plan-heading">
+            <span className="route-color-chip" style={{ backgroundColor: evidence.route.color_filter.display_hex }} />
+            <div><p className="eyebrow">Confirmed color-locked route</p><h2>{evidence.route.holds.length} holds drive this analysis.</h2></div>
+          </div>
+          {evidence.route.graph?.suggested.source === "unavailable" ? (
+            <p>Visible pose scale was insufficient for a route suggestion. Confirmed-hold contact analysis remains available.</p>
+          ) : (
+            <>
+              <p><strong>{evidence.route.graph?.suggested.source === "reference_observed" ? "Successful reference sequence" : "Plausible 2D sequence"}:</strong> {evidence.route.graph?.suggested.hold_ids.join(" → ") || "No complete sequence found"}</p>
+              {Boolean(evidence.route.graph?.suggested.next_options.length) && <div className="route-options">{evidence.route.graph!.suggested.next_options.map((option) => <article key={option.id}><strong>{option.from_hold_id} → {option.to_hold_id}</strong><span>{Math.round(option.score * 100)}% relative rank</span><p>{option.rationale}</p></article>)}</div>}
+            </>
+          )}
+          <small>These are image-plane estimates, not an optimal beta. Wall angle, depth, grip quality, force, and fatigue are not modeled.</small>
         </section>
       )}
 
-      <section className="limitations">
-        <div>
-          <p className="eyebrow">Known limitations</p>
-          <h2>What this review cannot tell you.</h2>
-        </div>
-        <ul>
-          {limitations.map((limitation) => (
-            <li key={limitation}>{limitation}</li>
-          ))}
-        </ul>
+      {biomechanics.length > 0 && (
+        <section className="biomechanics-panel" aria-label="Visible 2D biomechanics for the current phase">
+          <div className="biomechanics-heading">
+            <div><p className="eyebrow">Current phase · 2D biomechanics</p><h2>Measured on the image, not inferred as force.</h2></div>
+            <p>Negative balance margin means the projected mass-center proxy sits outside the horizontal candidate-contact span. Moment arm is normalized—not torque.</p>
+          </div>
+          <div className="biomechanics-grid">
+            {biomechanics.map((metric) => (
+              <article key={metric.id}>
+                <span>{metric.label}</span>
+                <strong>{formatMetricValue(metric.value, metric.unit)}</strong>
+                <p>{metric.description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="review-grid">
+        <article className="divergence-card">
+          <div className="card-kicker"><span>{standalone ? "Priority moment" : "First divergence"}</span><strong>{review.first_divergence.phase_id}</strong></div>
+          <h2>{review.summary}</h2>
+          <div className="claim observed"><span>Observed</span><p>{review.first_divergence.observation}</p></div>
+          <div className="claim inferred"><span>Inferred</span><p>{review.first_divergence.inference}</p></div>
+          <button className="text-button" onClick={() => { setPlaying(false); seek(divergenceTime); }}>View evidence frames →</button>
+        </article>
+        <aside className="cue-card">
+          <p className="eyebrow">One cue</p><blockquote>“{review.one_cue}”</blockquote>
+          <div className="drill"><span>Try this drill</span><p>{review.drill}</p></div>
+        </aside>
       </section>
+
+      <section className="limitations"><div><p className="eyebrow">Known limitations</p><h2>What this review cannot tell you.</h2></div><ul>{review.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></section>
     </div>
   );
 }

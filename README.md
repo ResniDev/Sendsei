@@ -4,13 +4,13 @@ Sendsei turns two fixed-camera bouldering clips—one failed attempt and one suc
 
 ## Current status
 
-The phone-first analysis flow now includes capture, direct-upload handoff, durable job status, shared contracts, the deterministic CV pipeline, grounded review generation, a real-video review timeline, and a baked demo that remains available when hosted services are offline.
+The phone-first analysis groundwork is active. Capture, adaptive live 2D camera/body checks, on-device color-locked route confirmation, resilient hosted upload, durable job status, bundled 2D pose, confirmed-hold contact matching, plausible beta graphs, synchronized real-video review playback, and grounded review contracts are available without requiring a PC.
 
-- `apps/web`: phone capture, analysis facade, grounded review service, and review UI
+- `apps/web`: phone capture, D1/R2 ingestion, on-device motion/pose/color analysis, confirmed route mapping, deterministic beta graph generation, grounded review service, and synchronized review UI
 - `packages/contracts`: versioned mobile job/evidence contracts and runtime validation
 - `packages/fixtures`: manual sample evidence and expected review
-- `services/cv`: deterministic pose/contact analysis, evidence assembly, review-reel rendering, and worker endpoints
-- `infra`: deployment scaffolding for Modal, R2, and Supabase; code-complete but not yet deployed
+- `services/cv`: server-side OpenCV media checks, deterministic frame sampling, and MediaPipe pose extraction groundwork with explicit abstention; it is not yet the hosted authoritative path
+- `infra`: still reserved for deployment-specific worker and secret configuration
 
 ## Run locally
 
@@ -21,7 +21,7 @@ npm install --prefix apps/web
 npm run dev
 ```
 
-Open the local address printed by the app. `/analyze` is the real phone capture flow. It keeps clips on-device until the configured worker returns direct-upload targets. `/review` serves the baked demo with its shipped clips and evidence frames, while completed live jobs stream their media through the analysis proxy.
+Open the local address printed by the app. `/analyze` is the real phone capture flow. Its optional camera check tracks projected 2D pose at an adaptive 3–9 fps, and it keeps clips on-device until analysis starts. Route frames and OKLab distance planes are cached, the pose runtime stays warm between clips, and compact motion/pose evidence is sampled locally before upload. `/review` without a job uses the manual fixture; completed jobs render their stored videos and only measured phone evidence. Candidate zones are not confirmed wall holds or contacts.
 
 ## Validate
 

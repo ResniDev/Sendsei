@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sendsei.app/contracts/analysis-job-0.1.0.schema.json",
-  "title": "Sendsei Phone-first Analysis Job 0.1.0",
+  "$id": "https://sendsei.app/contracts/analysis-job-0.2.0.schema.json",
+  "title": "Sendsei Phone-first Analysis Job 0.2.0 (backward compatible)",
   "description": "Shared request, upload, progress, evidence-input, and grounded-result structures for asynchronous mobile analysis.",
   "$defs": {
     "attemptKind": { "enum": ["failed", "reference"] },
@@ -41,19 +41,148 @@
       },
       "additionalProperties": false
     },
+    "captureQualityReport": {
+      "type": "object",
+      "required": ["analyzer_version", "analyzed_at", "sample_count", "mean_brightness", "dark_frame_ratio", "blown_frame_ratio", "detail_score", "rating", "warnings"],
+      "properties": {
+        "analyzer_version": { "const": "phone-frame-v1" },
+        "analyzed_at": { "type": "string", "format": "date-time" },
+        "sample_count": { "type": "integer", "minimum": 1 },
+        "mean_brightness": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dark_frame_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "blown_frame_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "detail_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "rating": { "enum": ["good", "check", "poor"] },
+        "warnings": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "additionalProperties": false
+    },
+    "videoEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "analyzerVersion", "durationMs", "sampleCount", "sampledFrameSize", "brightness", "sharpness", "movementThreshold", "motionTimeline", "phases", "keyMoments", "limitations"],
+          "properties": {
+            "status": { "const": "completed" },
+            "analyzerVersion": { "const": "browser-video-evidence-v1" },
+            "durationMs": { "type": "integer", "minimum": 1 },
+            "sampleCount": { "type": "integer", "minimum": 1 },
+            "sampledFrameSize": { "type": "object", "required": ["width", "height"], "properties": { "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 } }, "additionalProperties": false },
+            "brightness": { "$ref": "#/$defs/signalRange" },
+            "sharpness": { "$ref": "#/$defs/signalRange" },
+            "movementThreshold": { "type": "number", "minimum": 0 },
+            "motionTimeline": { "type": "array", "items": { "type": "object", "required": ["timestampMs", "energy", "state"], "properties": { "timestampMs": { "type": "integer", "minimum": 0 }, "energy": { "type": ["number", "null"], "minimum": 0 }, "state": { "enum": ["movement", "stall"] } }, "additionalProperties": false } },
+            "phases": { "type": "array", "items": { "type": "object", "required": ["phaseId", "kind", "startMs", "endMs", "meanMotionEnergy"], "properties": { "phaseId": { "type": "string", "minLength": 1 }, "kind": { "enum": ["movement", "stall"] }, "startMs": { "type": "integer", "minimum": 0 }, "endMs": { "type": "integer", "minimum": 1 }, "meanMotionEnergy": { "type": "number", "minimum": 0 } }, "additionalProperties": false } },
+            "keyMoments": { "type": "object", "required": ["firstMovementMs", "peakMotionMs", "longestStall"], "properties": { "firstMovementMs": { "type": ["integer", "null"], "minimum": 0 }, "peakMotionMs": { "type": ["integer", "null"], "minimum": 0 }, "longestStall": { "oneOf": [{ "type": "null" }, { "type": "object", "required": ["startMs", "endMs"], "properties": { "startMs": { "type": "integer", "minimum": 0 }, "endMs": { "type": "integer", "minimum": 1 } }, "additionalProperties": false }] } }, "additionalProperties": false },
+            "limitations": { "$ref": "#/$defs/limitations" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "analyzerVersion", "durationMs", "limitations", "abstention"],
+          "properties": {
+            "status": { "const": "abstained" },
+            "analyzerVersion": { "const": "browser-video-evidence-v1" },
+            "durationMs": { "type": ["integer", "null"], "minimum": 1 },
+            "limitations": { "$ref": "#/$defs/limitations" },
+            "abstention": { "type": "object", "required": ["code", "message", "retryable"], "properties": { "code": { "enum": ["analysis_aborted", "media_decode_failed", "metadata_unavailable", "canvas_unavailable", "insufficient_frames"] }, "message": { "type": "string", "minLength": 1 }, "retryable": { "type": "boolean" } }, "additionalProperties": false }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "signalRange": {
+      "type": "object",
+      "required": ["mean", "minimum", "maximum"],
+      "properties": { "mean": { "type": "number", "minimum": 0 }, "minimum": { "type": "number", "minimum": 0 }, "maximum": { "type": "number", "minimum": 0 } },
+      "additionalProperties": false
+    },
+    "limitations": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
+    "poseEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "analyzer_version", "model", "coordinate_space", "source_size", "duration_ms", "requested_sample_count", "usable_frame_count", "coverage", "landmark_names", "frames", "limitations"],
+          "properties": {
+            "status": { "const": "completed" },
+            "analyzer_version": { "const": "mediapipe-pose-lite-v1" },
+            "model": { "const": "pose_landmarker_lite_float16" },
+            "coordinate_space": { "const": "normalized_display_upright" },
+            "source_size": { "type": "object", "required": ["width_px", "height_px"], "properties": { "width_px": { "type": "integer", "minimum": 1 }, "height_px": { "type": "integer", "minimum": 1 } }, "additionalProperties": false },
+            "duration_ms": { "type": "integer", "minimum": 1 },
+            "requested_sample_count": { "type": "integer", "minimum": 6, "maximum": 24 },
+            "usable_frame_count": { "type": "integer", "minimum": 6, "maximum": 24 },
+            "coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+            "landmark_names": { "const": ["nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle", "left_heel", "right_heel", "left_foot_index", "right_foot_index"] },
+            "frames": {
+              "type": "array",
+              "minItems": 6,
+              "maxItems": 24,
+              "items": {
+                "type": "object",
+                "required": ["time_ms", "points"],
+                "properties": {
+                  "time_ms": { "type": "integer", "minimum": 0 },
+                  "points": {
+                    "type": "array",
+                    "minItems": 17,
+                    "maxItems": 17,
+                    "items": {
+                      "oneOf": [
+                        { "type": "null" },
+                        {
+                          "type": "array",
+                          "minItems": 3,
+                          "maxItems": 3,
+                          "prefixItems": [
+                            { "type": "number", "minimum": -0.5, "maximum": 1.5 },
+                            { "type": "number", "minimum": -0.5, "maximum": 1.5 },
+                            { "type": "number", "minimum": 0, "maximum": 1 }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "limitations": { "$ref": "#/$defs/limitations" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["status", "analyzer_version", "model", "duration_ms", "limitations", "abstention"],
+          "properties": {
+            "status": { "const": "abstained" },
+            "analyzer_version": { "const": "mediapipe-pose-lite-v1" },
+            "model": { "const": "pose_landmarker_lite_float16" },
+            "duration_ms": { "type": ["integer", "null"], "minimum": 1 },
+            "limitations": { "$ref": "#/$defs/limitations" },
+            "abstention": { "type": "object", "required": ["code", "message", "retryable"], "properties": { "code": { "enum": ["analysis_aborted", "media_decode_failed", "metadata_unavailable", "model_unavailable", "runtime_unavailable", "insufficient_pose"] }, "message": { "type": "string", "minLength": 1 }, "retryable": { "type": "boolean" } }, "additionalProperties": false }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "attemptInput": {
       "type": "object",
       "required": ["attempt", "asset_id", "capture"],
       "properties": {
         "attempt": { "$ref": "#/$defs/attemptKind" },
         "asset_id": { "type": "string", "minLength": 1 },
-        "capture": { "$ref": "#/$defs/captureMetadata" }
+        "capture": { "$ref": "#/$defs/captureMetadata" },
+        "client_quality": { "$ref": "#/$defs/captureQualityReport" },
+        "client_motion": { "$ref": "#/$defs/videoEvidence" },
+        "client_pose": { "$ref": "#/$defs/poseEvidence" }
       },
       "additionalProperties": false
     },
     "attempts": {
       "type": "object",
-      "required": ["failed", "reference"],
+      "required": ["failed"],
       "properties": {
         "failed": { "$ref": "#/$defs/attemptInput" },
         "reference": { "$ref": "#/$defs/attemptInput" }
@@ -64,7 +193,7 @@
       "type": "object",
       "required": ["stage", "percent", "updated_at"],
       "properties": {
-        "stage": { "enum": ["waiting_for_uploads", "validating_capture", "extracting_frames", "detecting_pose", "tracking_holds", "segmenting_moves", "comparing_attempts", "grounding_review", "complete"] },
+        "stage": { "enum": ["waiting_for_uploads", "validating_capture", "extracting_frames", "detecting_pose", "tracking_holds", "segmenting_moves", "comparing_attempts", "analyzing_attempt", "grounding_review", "complete"] },
         "percent": { "type": "number", "minimum": 0, "maximum": 100 },
         "updated_at": { "type": "string", "format": "date-time" },
         "message": { "type": "string", "minLength": 1 }
@@ -84,6 +213,55 @@
         "headers": { "type": "object", "additionalProperties": { "type": "string" } }
       },
       "additionalProperties": false
+    },
+    "uploadReceipt": {
+      "type": "object",
+      "required": ["asset_id", "size_bytes"],
+      "properties": {
+        "asset_id": { "type": "string", "minLength": 1 },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "etag": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "routeMap": {
+      "type": "object",
+      "required": ["analyzer_version", "coordinate_space", "target_color", "strict_off_color", "framing", "holds", "confirmed_at"],
+      "properties": {
+        "analyzer_version": { "const": "browser-route-color-v1" },
+        "coordinate_space": { "const": "normalized_display_upright" },
+        "target_color": {
+          "type": "object",
+          "required": ["space", "value", "display_hex", "tolerance"],
+          "properties": {
+            "space": { "const": "oklab" },
+            "value": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "number", "minimum": -0.5, "maximum": 0.5 }, { "type": "number", "minimum": -0.5, "maximum": 0.5 }], "minItems": 3, "maxItems": 3 },
+            "display_hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "tolerance": { "type": "number", "minimum": 0.02, "maximum": 0.35 }
+          },
+          "additionalProperties": false
+        },
+        "strict_off_color": { "const": true },
+        "framing": { "enum": ["standalone", "fixed_camera_verified"] },
+        "alignment_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "holds": {
+          "type": "array", "minItems": 2, "maxItems": 80,
+          "items": {
+            "type": "object", "required": ["id", "polygon", "membership", "confidence", "color"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "polygon": { "type": "array", "minItems": 3, "maxItems": 32, "items": { "type": "array", "prefixItems": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "number", "minimum": 0, "maximum": 1 }], "minItems": 2, "maxItems": 2 } },
+              "membership": { "enum": ["target_color", "manual_exception"] },
+              "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "role": { "enum": ["start", "finish", "unknown"] },
+              "color": { "type": "object" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "confirmed_at": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
     }
   },
   "oneOf": [
@@ -92,9 +270,11 @@
       "type": "object",
       "required": ["contract_version", "client_request_id", "attempts", "consent"],
       "properties": {
-        "contract_version": { "const": "0.1.0" },
+        "contract_version": { "enum": ["0.1.0", "0.2.0"] },
         "client_request_id": { "type": "string", "minLength": 1 },
         "attempts": { "$ref": "#/$defs/attempts" },
+        "analysis_mode": { "enum": ["standalone", "comparison"] },
+        "route_map": { "$ref": "#/$defs/routeMap" },
         "consent": {
           "type": "object",
           "required": ["analyze_video", "retain_video"],
@@ -114,13 +294,13 @@
       "type": "object",
       "required": ["contract_version", "job_id", "state", "created_at", "upload_targets", "status_url"],
       "properties": {
-        "contract_version": { "const": "0.1.0" },
+        "contract_version": { "enum": ["0.1.0", "0.2.0"] },
         "job_id": { "type": "string", "minLength": 1 },
         "state": { "enum": ["queued", "uploading"] },
         "created_at": { "type": "string", "format": "date-time" },
         "upload_targets": {
           "type": "object",
-          "required": ["failed", "reference"],
+          "required": ["failed"],
           "properties": {
             "failed": { "$ref": "#/$defs/uploadTarget" },
             "reference": { "$ref": "#/$defs/uploadTarget" }
@@ -132,11 +312,39 @@
       "additionalProperties": false
     },
     {
+      "title": "CompleteAnalysisUploadsRequest",
+      "type": "object",
+      "required": ["contract_version", "client_request_id", "asset_ids", "upload_receipts"],
+      "properties": {
+        "contract_version": { "enum": ["0.1.0", "0.2.0"] },
+        "client_request_id": { "type": "string", "minLength": 1 },
+        "asset_ids": {
+          "type": "object",
+          "required": ["failed"],
+          "properties": {
+            "failed": { "type": "string", "minLength": 1 },
+            "reference": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "upload_receipts": {
+          "type": "object",
+          "required": ["failed"],
+          "properties": {
+            "failed": { "$ref": "#/$defs/uploadReceipt" },
+            "reference": { "$ref": "#/$defs/uploadReceipt" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
       "title": "AnalysisJob",
       "type": "object",
       "required": ["contract_version", "job_id", "state", "created_at", "updated_at", "progress"],
       "properties": {
-        "contract_version": { "const": "0.1.0" },
+        "contract_version": { "enum": ["0.1.0", "0.2.0"] },
         "job_id": { "type": "string", "minLength": 1 },
         "state": { "enum": ["queued", "uploading", "processing", "reviewing", "succeeded", "failed"] },
         "created_at": { "type": "string", "format": "date-time" },
@@ -152,7 +360,7 @@
       "type": "object",
       "required": ["contract_version", "job_id", "attempts", "received_at"],
       "properties": {
-        "contract_version": { "const": "0.1.0" },
+        "contract_version": { "enum": ["0.1.0", "0.2.0"] },
         "job_id": { "type": "string", "minLength": 1 },
         "attempts": { "$ref": "#/$defs/attempts" },
         "received_at": { "type": "string", "format": "date-time" }
@@ -164,7 +372,7 @@
       "type": "object",
       "required": ["contract_version", "job_id", "generated_at", "evidence", "review"],
       "properties": {
-        "contract_version": { "const": "0.1.0" },
+        "contract_version": { "enum": ["0.1.0", "0.2.0"] },
         "job_id": { "type": "string", "minLength": 1 },
         "generated_at": { "type": "string", "format": "date-time" },
         "evidence": { "$ref": "cv-evidence.schema.json" },

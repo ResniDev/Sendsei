@@ -3,7 +3,7 @@ import { AppHeader } from "./components/AppHeader";
 import { ScrollHero } from "./components/ScrollHero";
 
 const method = [
-  ["01", "Compare", "Match the failed attempt to a successful reference on the same route."],
+  ["01", "Review", "Analyze one attempt on its own, or add a successful reference for comparison."],
   ["02", "Ground", "Separate what the video shows from what the system calculates or infers."],
   ["03", "Cue", "Return one concrete correction instead of a wall of generic coaching."],
 ];

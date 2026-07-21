@@ -90,6 +90,18 @@ test("locks independent final-logo defaults for desktop and mobile", () => {
   assert.match(component, /mobile:\s*\{\s*x:\s*12\.604857181789871,\s*y:\s*37\.96363550573425,\s*scale:\s*1\.5500000000000005/);
 });
 
+test("server-renders the hero at its first frame without flashing the completed logo", () => {
+  const component = readFileSync(new URL("../app/components/ScrollHero.tsx", import.meta.url), "utf8");
+  const initialStyle = component.match(/aria-labelledby="home-hero-title"\s*style=\{\{([\s\S]*?)\}\s*as HeroStyle\}/)?.[1] ?? "";
+
+  assert.match(initialStyle, /"--wall-gray-opacity":\s*0/);
+  assert.match(initialStyle, /"--wall-scale":\s*1/);
+  assert.match(initialStyle, /"--logo-lock-opacity":\s*0/);
+  assert.match(initialStyle, /"--route-highlight":\s*0/);
+  assert.match(initialStyle, /"--analysis-glow-opacity":\s*0/);
+  assert.match(initialStyle, /"--progress":\s*0/);
+});
+
 test("clamps hero progress and lands every hold exactly on the logo", () => {
   assert.equal(clamp01(-1), 0);
   assert.equal(clamp01(2), 1);

@@ -1,0 +1,27 @@
+.page {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 0%, rgba(57, 123, 255, .22), transparent 40%), #07101e;
+  color: #f7f9ff;
+}
+
+.card {
+  width: min(100%, 460px);
+  padding: 36px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 24px;
+  background: rgba(10, 20, 36, .92);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .36);
+}
+
+.brand { display: inline-flex; gap: 10px; align-items: center; color: inherit; text-decoration: none; font-weight: 750; }
+.brand span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #2f73ff; }
+.eyebrow { margin: 34px 0 8px; color: #81aaff; text-transform: uppercase; letter-spacing: .13em; font-size: .75rem; font-weight: 750; }
+.card h1 { margin: 0; font-size: clamp(2rem, 7vw, 3rem); line-height: .98; }
+.card > p:not(.eyebrow, .error, .note) { color: #b9c4d8; line-height: 1.55; }
+.card button { width: 100%; margin-top: 18px; padding: 14px 18px; border: 0; border-radius: 999px; background: #f7f9ff; color: #07101e; font: inherit; font-weight: 750; cursor: pointer; }
+.error { padding: 12px 14px; border-radius: 12px; background: rgba(255, 94, 94, .13); color: #ffb4b4; }
+.note { margin: 22px 0 6px; color: #8795ad; font-size: .86rem; }
+.sample { color: #a9c4ff; }

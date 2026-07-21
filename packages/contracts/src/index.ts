@@ -1,5 +1,7 @@
 export type EvidenceQuality = "high" | "medium" | "low" | "insufficient";
 export type AttemptKind = "failed" | "reference";
+export type AnalysisMode = "standalone" | "comparison";
+export type EvidenceContractVersion = "0.1.0" | "0.2.0";
 export type Limb = "left_hand" | "right_hand" | "left_foot" | "right_foot";
 
 export interface Point {
@@ -12,7 +14,53 @@ export interface Hold {
   id: string;
   label: string;
   polygon: [number, number][];
-  role: "start" | "finish" | "hand" | "foot" | "mixed";
+  role: "start" | "finish" | "hand" | "foot" | "mixed" | "unknown";
+  centroid?: [number, number];
+  route_membership?: "target_color" | "manual_exception";
+  confirmation_source?: "user_confirmed" | "legacy_endpoint_zone";
+  color?: {
+    display_hex: string;
+    oklab: [number, number, number];
+    distance: number;
+  };
+  appearance?: {
+    visible_shape: "compact" | "elongated" | "large_volume" | "small_feature" | "unclassified";
+    grip_type: "jug" | "crimp" | "sloper" | "pinch" | "pocket" | "unknown";
+    source: "confirmed_wall_polygon" | "user_confirmed" | "endpoint_zone_only";
+    confidence: number;
+    note: string;
+  };
+}
+
+export interface RouteGraphNode {
+  hold_id: string;
+  centroid: [number, number];
+  role: Hold["role"];
+  role_source: "confirmed" | "inferred" | "unassigned";
+}
+
+export interface RouteGraphEdge {
+  id: string;
+  from_hold_id: string;
+  to_hold_id: string;
+  source: "observed_failed" | "observed_reference" | "computed_2d";
+  score: number;
+  reach_ratio: number;
+  rationale: string;
+}
+
+export interface RoutePlan {
+  source: "reference_observed" | "computed_2d" | "unavailable";
+  hold_ids: string[];
+  confidence: EvidenceQuality;
+  next_options: RouteGraphEdge[];
+  assumptions: string[];
+}
+
+export interface RouteGraph {
+  nodes: RouteGraphNode[];
+  edges: RouteGraphEdge[];
+  suggested: RoutePlan;
 }
 
 export interface Contact {
@@ -35,47 +83,6 @@ export interface LandmarkFrame {
   points: Record<string, Point>;
 }
 
-/** A limb/hold pair gained or lost at a phase boundary. */
-export interface LimbHold {
-  limb: Limb;
-  hold_id: string;
-}
-
-export type FlagKind =
-  | "regrab"
-  | "long_dwell"
-  | "quick_execution"
-  | "high_sway"
-  | "low_visibility"
-  | "crux_candidate";
-
-/**
- * One observable event produced by a fixed pipeline rule. `formula` carries the
- * literal rule that fired — surface it verbatim rather than paraphrasing, so a
- * measurement can never be mistaken for an interpretation.
- */
-export interface PhaseFlag {
-  kind: FlagKind;
-  phase_id: string;
-  window: { start_ms: number; end_ms: number };
-  limbs: Limb[];
-  hold_ids: string[];
-  landmark_ids: number[];
-  metric_ids: string[];
-  formula: string;
-  evidence_quality: EvidenceQuality;
-  quality_reasons: string[];
-}
-
-/** Top-ranked flags, ordered by fixed flag-kind priority. A mechanical ranking. */
-export interface KeyMoment {
-  rank: number;
-  phase_id: string;
-  kind: FlagKind;
-  time_ms: number;
-  formula: string;
-}
-
 export interface Phase {
   phase_id: string;
   label: string;
@@ -86,26 +93,19 @@ export interface Phase {
   metrics: Metric[];
   evidence_quality: EvidenceQuality;
   low_quality_reasons: string[];
-  // Optional: emitted by cv-0.2.0+, absent from the 0.1.0 sample fixture.
-  established?: LimbHold[];
-  released?: LimbHold[];
-  flags?: PhaseFlag[];
 }
 
 export interface Attempt {
   video_url: string;
   duration_ms: number;
   phases: Phase[];
-  key_moments?: KeyMoment[];
-  /** Present only when analysis stopped before the clip ended (e.g. top-out). */
-  analysis_end_ms?: number;
 }
 
 export interface DivergenceCandidate {
   id: string;
   phase_id: string;
   failed_metric_ids: string[];
-  reference_metric_ids: string[];
+  reference_metric_ids?: string[];
   reason: string;
   evidence_quality: EvidenceQuality;
 }
@@ -121,19 +121,25 @@ export interface EvidenceFrame {
 }
 
 export interface CvEvidence {
-  contract_version: "0.1.0";
+  contract_version: EvidenceContractVersion;
   pipeline_version: string;
   route: {
     id: string;
     name: string;
     holds: Hold[];
+    color_filter?: {
+      display_hex: string;
+      oklab: [number, number, number];
+      tolerance: number;
+      strict_off_color: true;
+      confirmed_at: string;
+    };
+    graph?: RouteGraph;
   };
-  attempts: Record<AttemptKind, Attempt>;
+  attempts: { failed: Attempt; reference?: Attempt };
   divergence_candidates: DivergenceCandidate[];
   evidence_frames: EvidenceFrame[];
   limitations: string[];
-  /** sha256 of the document's canonical JSON, this field excluded. */
-  evidence_hash?: string;
 }
 
 export interface TimelineMark {
@@ -147,12 +153,13 @@ export interface TimelineMark {
 }
 
 export interface Review {
-  contract_version: "0.1.0";
+  contract_version: EvidenceContractVersion;
+  analysis_mode?: AnalysisMode;
   summary: string;
   first_divergence: {
     phase_id: string;
     failed_frame_id: string;
-    reference_frame_id: string;
+    reference_frame_id?: string;
     observation: string;
     inference: string;
     evidence_quality: EvidenceQuality;
@@ -193,7 +200,9 @@ export function validateReviewReferences(
 
   requireId("phase_id", review.first_divergence.phase_id, phaseIds);
   requireId("frame_id", review.first_divergence.failed_frame_id, frameIds);
-  requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  if (review.first_divergence.reference_frame_id) {
+    requireId("frame_id", review.first_divergence.reference_frame_id, frameIds);
+  }
   review.first_divergence.metric_ids.forEach((id) => requireId("metric_id", id, metricIds));
 
   review.timeline_marks.forEach((mark) => {
@@ -204,4 +213,4 @@ export function validateReviewReferences(
   return { valid: errors.length === 0, errors };
 }
 
-export * from "./analysis";
+export * from "./analysis.ts";

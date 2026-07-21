@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from itertools import zip_longest
 from pathlib import Path
 
 import cv2
@@ -123,19 +122,6 @@ def build_evidence_frames(segs: list[PhaseSeg], tracks: dict[str, Track], holds:
     return frames
 
 
-def _interleave_frames(failed_frames: list[dict], reference_frames: list[dict]) -> list[dict]:
-    """Alternate the two attempts' frames, in order, starting with the failed one.
-
-    Downstream the reviewer only receives the first 12 images. Concatenating
-    (failed + reference) sends a full 12 failed frames and zero reference
-    frames, which makes cross-attempt comparison impossible for the model.
-    """
-    merged: list[dict] = []
-    for pair in zip_longest(failed_frames, reference_frames):
-        merged.extend(frame for frame in pair if frame is not None)
-    return merged
-
-
 def assemble(holds: dict, reference_attempt: dict, reference_frames: list[dict],
              failed_attempt: dict | None, failed_frames: list[dict],
              limitations: list[str]) -> dict:
@@ -156,7 +142,7 @@ def assemble(holds: dict, reference_attempt: dict, reference_frames: list[dict],
         "route": route,
         "attempts": {"failed": failed_attempt, "reference": reference_attempt},
         "divergence_candidates": [],
-        "evidence_frames": _interleave_frames(failed_frames, reference_frames),
+        "evidence_frames": failed_frames + reference_frames,
         "limitations": limitations,
     }
     stamp_hash(doc)
@@ -177,5 +163,5 @@ def stamp_hash(doc: dict) -> dict:
 def write(doc: dict, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "cv_evidence.json"
-    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    path.write_text(json.dumps(doc, indent=2))
     return path
