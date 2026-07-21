@@ -1,7 +1,16 @@
 """Run the deterministic pipeline on one attempt.
 
+With a manual hold map:
+
     python -m pipeline.run --landmarks spike/sucessTrim_norm.landmarks.json \
         --holds data/holds.demo.json --video spike/sucessTrim_norm.mp4 --out out
+
+Without one, holds are derived from limb dwell clusters. Pass --landmarks-b to
+fold a second clip of the same wall into the derivation:
+
+    python -m pipeline.run --landmarks work/reference.landmarks.json \
+        --landmarks-b work/failed.landmarks.json \
+        --video work/reference_norm.mp4 --out out --self-check
 """
 
 from __future__ import annotations
@@ -10,25 +19,40 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import evidence
+from . import evidence, holds_auto
 from .contacts import detect_contacts
 from .io import load_holds, load_tracks
 from .phases import segment_phases
 from .smoothing import smooth_all
 from .topout import detect_analysis_end, truncate_events
 
-BASE_LIMITATIONS = [
+BASE_LIMITATION = (
     "All measurements are 2D image-plane observations from a single fixed camera; "
-    "depth, force, and definitive causality are not observable.",
-    "Hold polygons are human-authored and pending confirmation.",
-]
+    "depth, force, and definitive causality are not observable."
+)
+MANUAL_HOLDS_LIMITATION = "Hold polygons are human-authored and pending confirmation."
 
 
-def analyze(landmarks: Path, holds_path: Path, video: Path, out_dir: Path,
-            verbose: bool = True) -> Path:
+def analyze(landmarks: Path, holds_path: Path | None, video: Path, out_dir: Path,
+            verbose: bool = True, landmarks_b: Path | None = None) -> Path:
     raw_tracks, meta = load_tracks(landmarks)
     tracks = smooth_all(raw_tracks)
-    holds = load_holds(holds_path)
+
+    if holds_path is not None:
+        holds = load_holds(holds_path)
+        holds_limitation = MANUAL_HOLDS_LIMITATION
+    else:
+        # Derive from this clip, plus a second clip of the same wall if given.
+        clips = {"a": tracks}
+        if landmarks_b is not None:
+            clips["b"] = smooth_all(load_tracks(landmarks_b)[0])
+        holds = holds_auto.derive_holds(clips, route_id=f"auto-{video.stem}",
+                                        route_name=f"Derived wall map ({video.stem})")
+        holds_limitation = holds["limitation"]
+        holds_auto.write_holds(holds, out_dir / "holds.derived.json")
+        if verbose:
+            print(f"derived {len(holds['holds'])} holds from dwell clusters "
+                  f"({holds['derivation']['dwell_spans']} spans)")
 
     events = detect_contacts(tracks, holds)
     clip_end_ms = int(raw_tracks["hip"].time_ms[-1])
@@ -67,7 +91,8 @@ def analyze(landmarks: Path, holds_path: Path, video: Path, out_dir: Path,
     frames = evidence.build_evidence_frames(
         segs, tracks, holds, video, "reference", "R", out_dir, fps=meta["fps"],
         flags_by_phase=flags_by_phase)
-    doc = evidence.assemble(holds, attempt, frames, None, [], BASE_LIMITATIONS + topout_notes)
+    doc = evidence.assemble(holds, attempt, frames, None, [],
+                            [BASE_LIMITATION, holds_limitation] + topout_notes)
     path = evidence.write(doc, out_dir)
     if verbose:
         print(f"\nContract-valid evidence -> {path} ({len(frames)} evidence frames)")
@@ -79,18 +104,25 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--landmarks", type=Path, required=True)
-    ap.add_argument("--holds", type=Path, required=True)
+    ap.add_argument("--landmarks-b", type=Path, default=None,
+                    help="second clip of the same wall, folded into hold derivation")
+    ap.add_argument("--holds", type=Path, default=None,
+                    help="manual hold map; omit to derive holds from dwell clusters")
     ap.add_argument("--video", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("out"))
     ap.add_argument("--self-check", action="store_true",
                     help="run the pipeline twice and fail unless the outputs are byte-identical")
     args = ap.parse_args()
 
-    path = analyze(args.landmarks, args.holds, args.video, args.out)
+    path = analyze(args.landmarks, args.holds, args.video, args.out,
+                   landmarks_b=args.landmarks_b)
 
     if args.self_check:
+        # Re-derives holds from scratch on pass 2, so this proves derivation is
+        # deterministic too, not just everything downstream of it.
         second = analyze(args.landmarks, args.holds, args.video,
-                         args.out / "self_check", verbose=False)
+                         args.out / "self_check", verbose=False,
+                         landmarks_b=args.landmarks_b)
         if path.read_bytes() == second.read_bytes():
             print("self-check OK: two runs produced byte-identical cv_evidence.json")
         else:
