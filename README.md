@@ -38,3 +38,7 @@ npm run lint
 - Low-quality or occluded evidence causes the product to qualify or abstain.
 
 See [BUILD_PLAN_YOU_GABO.md](BUILD_PLAN_YOU_GABO.md) for ownership and [docs/STATUS.md](docs/STATUS.md) for the active handoff checklist.
+
+## License
+
+Sendsei is open-source software available under the [MIT License](LICENSE).
